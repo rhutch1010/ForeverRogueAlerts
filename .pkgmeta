@@ -8,6 +8,7 @@ manual-changelog:
 ignore:
   - README.md
   - CHANGELOG.md
+  - assets
   - deploy.bat
   - deploy.ps1
   - .deploy.local.json
