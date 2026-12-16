@@ -1,0 +1,16 @@
+package-as: ForeverRogueAlerts
+enable-nolib-creation: no
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - README.md
+  - CHANGELOG.md
+  - deploy.bat
+  - deploy.ps1
+  - .deploy.local.json
+  - .gitignore
+  - dist
+  - .github

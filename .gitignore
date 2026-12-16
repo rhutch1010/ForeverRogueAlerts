@@ -1,0 +1,4 @@
+.deploy.local.json
+dist/
+.DS_Store
+Thumbs.db
