@@ -1,3 +1,7 @@
+## 1.5.5 — 2026-12-17
+- Fixed Slice and Dice and ability icon box/ring outlines staying visible when the icon is hidden (`ForeverRogueAlerts.lua`).
+- Kept the Shank tracker visible throughout combat regardless of target range (`ForeverRogueAlerts.lua`).
+
 ## 1.5.4 — 2026-12-15
 - Fixed Shank cooldown bar staying black while on cooldown and snapping full when ready (`ForeverRogueAlerts.lua`).
 - Fixed Rupture and Garrote bleed timers in WoW Forever by supporting all spell ranks, localized spell names, non-GUID target checks, and secret-safe aura/duration tracking (`RMSCombatTimers.lua`).

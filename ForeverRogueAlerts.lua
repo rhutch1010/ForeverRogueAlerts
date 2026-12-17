@@ -210,6 +210,10 @@ local function Place(spell)
         end
         for _,stroke in ipairs(frame.squareEdges) do stroke:SetShown(showSquare) end
     end
+    frame.iconOutlineAligned=false
+    if frame.iconOutline and settings.style~='icon' then
+        frame.iconOutline:Hide()
+    end
     local fontSize=math.max(8,math.min(24,settings.iconFontSize or 14))
     frame.iconTimerLabel:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',fontSize,'OUTLINE')
     frame.iconTimerLabel:ClearAllPoints()
@@ -261,6 +265,9 @@ local function CreateAlert(spell)
         local settings = db[spell.key]
         settings.x, settings.y = x * ratio - parentX, y * ratio - parentY
         Place(spell)
+        if _G.RogueMiniSuiteCore and _G.RogueMiniSuiteCore.Refresh then
+            _G.RogueMiniSuiteCore.Refresh()
+        end
     end)
 
     local background = frame:CreateTexture(nil, "BACKGROUND")
@@ -340,13 +347,19 @@ local function CreateAlert(spell)
     timerOverlay:SetAllPoints(frame)
     timerOverlay:SetFrameLevel(math.max(ready:GetFrameLevel(),swipe:GetFrameLevel())+3)
     timerOverlay:EnableMouse(false)
-    local ring=timerOverlay:CreateTexture(nil,'OVERLAY')
+    local iconOutline=CreateFrame('Frame',nil,frame)
+    iconOutline:SetAllPoints(frame)
+    iconOutline:SetFrameLevel(timerOverlay:GetFrameLevel())
+    iconOutline:EnableMouse(false)
+    iconOutline:Hide()
+    frame.iconOutline=iconOutline
+    local ring=iconOutline:CreateTexture(nil,'OVERLAY')
     ring:SetTexture('Interface\\AddOns\\ForeverRogueAlerts\\Art\\RMSRoundRing')
     ring:SetAllPoints(frame)
     frame.roundRing=ring
     frame.squareEdges={}
     for i=1,4 do
-        local stroke=timerOverlay:CreateTexture(nil,'OVERLAY')
+        local stroke=iconOutline:CreateTexture(nil,'OVERLAY')
         stroke:SetTexture(fillTexture)
         stroke:SetVertexColor(.70,.77,.83,1)
         stroke:Hide()
@@ -440,8 +453,35 @@ local function SyncAbilityBorder(spell, showBar)
     end
 end
 
-local function UpdateAlert(spell, hasTarget)
+local function SyncIconOutline(spell, visible, useSecretAlpha, secretBool)
+    local frame=spell.frame
+    if not frame or not frame.iconOutline then return end
+    local cfg=db[spell.key]
+    if not visible or not cfg or cfg.style~='icon' then
+        frame.iconOutline:Hide()
+        return
+    end
+    local round=cfg.iconShape=='round'
+    if frame.roundRing then frame.roundRing:SetShown(round) end
+    if frame.squareEdges then
+        local showSquare=not round
+        if showSquare and not frame.iconOutlineAligned and frame:IsShown() and frame:GetLeft() and PIX and PIX.AlignBorder then
+            PIX.AlignBorder(frame.squareEdges,frame,frame:GetWidth(),frame:GetHeight(),{.70,.77,.83})
+            frame.iconOutlineAligned=true
+        end
+        for _,stroke in ipairs(frame.squareEdges) do stroke:SetShown(showSquare) end
+    end
+    frame.iconOutline:Show()
+    if useSecretAlpha then
+        frame.iconOutline:SetAlphaFromBoolean(secretBool, 1, 0)
+    else
+        frame.iconOutline:SetAlpha(1)
+    end
+end
+
+local function UpdateAlert(spell, hasTarget, inCombat)
     local frame, id = spell.frame, spell.id
+    local isShank = spell.key == "shank"
     if preview or previewKeys[spell.key] then
         frame:Show()
         frame.ready:SetAlpha(1)
@@ -465,20 +505,22 @@ local function UpdateAlert(spell, hasTarget)
             frame.dimIcon:Show()
             local now=GetTime()
             frame.swipe:SetCooldown(now-(now%12),12)
-
         end
         SyncAbilityBorder(spell, db[spell.key].style=='bar')
+        SyncIconOutline(spell, db[spell.key].style=='icon')
         frame:EnableMouse(true)
         return
     end
 
     frame:EnableMouse(false)
-    if not id or not hasTarget then
-        if spell.key == "shank" then
+    local shouldShow = id and (hasTarget or (isShank and inCombat))
+    if not shouldShow then
+        if isShank then
             resetMotion(shankMotion)
             if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(frame.cooldownBar) end
         end
         SyncAbilityBorder(spell, false)
+        SyncIconOutline(spell, false)
         frame:Hide()
         return
     end
@@ -489,22 +531,24 @@ local function UpdateAlert(spell, hasTarget)
         and not (issecretvalue and issecretvalue(cooldown.isOnGCD))
         and cooldown.isOnGCD == true
     local coolingDown = cooldown and ((cooldown.isActive and not onGCD) or not cooldown.isEnabled) or false
-    local inRange = C_Spell.IsSpellInRange(id, "target")
-    local outOfRange = not issecretvalue(inRange) and inRange == false
+    local inRange = hasTarget and C_Spell.IsSpellInRange(id, "target") or nil
+    local outOfRange = not (isShank and inCombat) and not issecretvalue(inRange) and inRange == false
     local style = db[spell.key].style
-    local showCooldown = spell.key == "shank" and coolingDown and style ~= "text"
+    local showCooldown = isShank and coolingDown and style ~= "text"
+    local shankCombatReady = isShank and inCombat and not coolingDown
     frame:Show()
 
     local showBar = showCooldown and style == "bar"
-    if spell.key == "shank" and not showBar then
+    local showReadyBar = shankCombatReady and style == "bar"
+    if isShank and not showBar then
         resetMotion(shankMotion)
         if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(frame.cooldownBar) end
     end
     local showSwipe = showCooldown and style == "icon"
-    frame.background:SetAlpha(showCooldown and 1 or 0)
+    frame.background:SetAlpha((showCooldown or shankCombatReady) and 1 or 0)
     frame.cooldownBar:SetShown(showBar)
-    frame.barIcon:SetShown(showBar and db[spell.key].showIcon ~= false)
-    SyncAbilityBorder(spell, showBar)
+    frame.barIcon:SetShown((showBar or showReadyBar) and db[spell.key].showIcon ~= false)
+    SyncAbilityBorder(spell, showBar or showReadyBar)
     frame.dimIcon:SetShown(showSwipe)
     local duration
     if showCooldown then
@@ -595,8 +639,13 @@ local function UpdateAlert(spell, hasTarget)
     -- Pass potentially restricted usability straight to the UI.
     if coolingDown or outOfRange then
         frame.ready:SetAlpha(0)
+        SyncIconOutline(spell, showSwipe)
+    elseif shankCombatReady then
+        frame.ready:SetAlpha(1)
+        SyncIconOutline(spell, style == "icon")
     else
         frame.ready:SetAlphaFromBoolean(usable, 1, 0)
+        SyncIconOutline(spell, style == "icon", true, usable)
     end
 end
 
@@ -694,10 +743,12 @@ local function UpdateArc(hasTarget)
 end
 
 local function Update()
-    local hasTarget = UnitExists("target") and UnitCanAttack("player", "target")
-        and not UnitIsDeadOrGhost("target") and not UnitIsDeadOrGhost("player")
+    local alive = not UnitIsDeadOrGhost("player")
+    local hasTarget = alive and UnitExists("target") and UnitCanAttack("player", "target")
+        and not UnitIsDeadOrGhost("target")
+    local inCombat = alive and (InCombatLockdown() or (UnitAffectingCombat and UnitAffectingCombat("player") == true) or false)
     for _, spell in ipairs(spells) do
-        UpdateAlert(spell, hasTarget)
+        UpdateAlert(spell, hasTarget, inCombat)
     end
     UpdateArc(hasTarget)
 end
@@ -785,7 +836,9 @@ local function UpdateSlice()
     sliceDisplayDuration = duration
     frame:SetShown(duration ~= nil)
     if not duration then
+        frame.dimIcon:Hide()
         SyncAbilityBorder(slice, false)
+        SyncIconOutline(slice, false)
         resetMotion(sliceMotion)
         sliceMotion.lastKind = nil
         frame.swipe:Clear()
@@ -793,9 +846,11 @@ local function UpdateSlice()
     end
     frame.ready:Hide()
     frame.background:SetAlpha(1)
+    frame.dimIcon:SetShown(style == "icon")
     frame.cooldownBar:SetShown(style == "bar")
     frame.barIcon:SetShown(style == "bar" and db.snd.showIcon ~= false)
     SyncAbilityBorder(slice, style == "bar")
+    SyncIconOutline(slice, style == "icon")
     frame.estimate:SetShown(kind == "estimate")
     if style == "bar" then
         local mode=db.snd.barTextMode or (db.snd.showBarText==false and "none" or "name")
@@ -1316,6 +1371,8 @@ _G.RogueMiniSuiteCore = {
             cfg.y=(cfg.y or 0)+(dy or 0)*physical
         end
         Place(alert)
+        Update()
+        UpdateSlice()
         return true
     end,
     PlaceArc = function() PlaceArc(); Update() end,
@@ -1393,8 +1450,10 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, spellID)
                 Update()
                 if sliceTimerKind == "estimate" and GetTime() >= estimatedEnd then
                     UpdateSlice()
-                elseif preview and previewEnd and GetTime() >= previewEnd then
+                elseif (preview or previewKeys.snd) and previewEnd and GetTime() >= previewEnd then
                     previewEnd = nil
+                    UpdateSlice()
+                elseif sliceDisplayDuration and not (preview or previewKeys.snd) then
                     UpdateSlice()
                 end
             end
