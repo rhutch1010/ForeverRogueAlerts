@@ -1,3 +1,8 @@
+## 1.5.6 — 2026-12-17
+- Added a rim-mounted, draggable minimap button (Left-click settings, Right-click Move/Preview) and WoW Forever Addon Compartment support (`ForeverRogueAlerts.lua`, `ForeverRogueAlerts.toc`).
+- Updated the in-game title, chat prefix, and tooltips to `RogueSuiteLite`, and read the displayed version dynamically from the TOC metadata instead of a hardcoded string (`RMSRevamp.lua`, `ForeverRogueAlerts.lua`, `ForeverRogueAlerts.toc`).
+- Added `/roguesuite` and `/fra minimap` slash commands.
+
 ## 1.5.5 — 2026-12-17
 - Fixed Slice and Dice and ability icon box/ring outlines staying visible when the icon is hidden (`ForeverRogueAlerts.lua`).
 - Kept the Shank tracker visible throughout combat regardless of target range (`ForeverRogueAlerts.lua`).

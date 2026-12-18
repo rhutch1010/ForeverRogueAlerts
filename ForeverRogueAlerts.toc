@@ -1,10 +1,12 @@
 ## Interface: 16001
-## Title: Rogue Mini Suite
+## Title: RogueSuiteLite
 ## Notes: Rogue utility trackers, combo points, swing timers, bleed timers and energy for WoW Forever. Poison tracker coming soon.
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1878794
 ## OptionalDeps: LibDataBroker-1.1, LibDBIcon-1.0, LibDBIcon
 ## SavedVariablesPerCharacter: ForeverRogueAlertsDB
+## IconTexture: 132306
+## AddonCompartmentFunc: ForeverRogueAlerts_OnAddonCompartmentClick
 
 RMSPixelRender.lua
 ForeverRogueAlerts.lua

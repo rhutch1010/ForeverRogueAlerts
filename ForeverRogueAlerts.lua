@@ -1,9 +1,10 @@
 local _, class = UnitClass("player")
 SLASH_FOREVERROGUEALERTS1 = "/fra"
 SLASH_FOREVERROGUEALERTS2 = "/rogueminisuite"
+SLASH_FOREVERROGUEALERTS3 = "/roguesuite"
 if class ~= "ROGUE" then
     SlashCmdList.FOREVERROGUEALERTS = function()
-        print("|cff57dec5Rogue Mini Suite|r Log in on a Rogue to use this addon.")
+        print("|cff57dec5RogueSuiteLite|r Log in on a Rogue to use this addon.")
     end
     return
 end
@@ -57,7 +58,7 @@ local font = "GameFontNormalSmall"
 local fillTexture = "Interface\\Buttons\\WHITE8X8"
 
 local function Message(message)
-    print("|cff57dec5Rogue Mini Suite|r " .. message)
+    print("|cff57dec5RogueSuiteLite|r " .. message)
 end
 
 local barBackground = { .04, .05, .07, .92 }
@@ -1021,6 +1022,13 @@ local function Command(input)
         Message("Original controls have been migrated into the tracker pages. Select Riposte, Shank, Slice and Dice, or Combo Points.")
     elseif action == "diag" and _G.RogueMiniSuiteRevamp and _G.RogueMiniSuiteRevamp.Report then
         _G.RogueMiniSuiteRevamp.Report()
+    elseif action == "minimap" then
+        db.minimap = db.minimap or { minimapPos = 220 }
+        local show = (name == "show") or (name ~= "hide" and db.minimap.hide == true)
+        if _G.RogueMiniSuiteCore and _G.RogueMiniSuiteCore.SetMinimapVisible then
+            _G.RogueMiniSuiteCore.SetMinimapVisible(show)
+        end
+        Message("Minimap button " .. (show and "shown." or "hidden."))
     elseif action == "points" and tonumber(name) and name:match("^[1-5]$") then
         db.snd.fallbackPoints = tonumber(name)
         Message("Slice and Dice now assumes " .. name .. " combo points when the client hides them.")
@@ -1040,7 +1048,7 @@ local function Command(input)
             Message("Use /fra for available styles and scales.")
         end
     else
-        Message("/fra move  •  /fra lock  •  /fra reset  •  /fra diag")
+        Message("/fra move  •  /fra lock  •  /fra reset  •  /fra minimap  •  /fra diag")
         Message("/fra style riposte|shank icon|bar|text")
         Message("/fra style snd icon|bar  •  /fra points 1–5")
         Message("/fra scale riposte|shank|snd 0.5–2.5")
@@ -1089,7 +1097,7 @@ local function CreateSettingsWindow()
         return button
     end
 
-    Label("Rogue Mini Suite", 16, -15, true)
+    Label("RogueSuiteLite", 16, -15, true)
     local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -4, -4)
     close:SetScript("OnClick", function() window:Hide() end)
@@ -1295,62 +1303,127 @@ ToggleSettings = function()
     settingsWindow:SetShown(not settingsWindow:IsShown())
 end
 
-local function CreateMinimapButton()
-    if not Minimap then return end
-    local texture = C_Spell.GetSpellTexture(5171) or 132306
-    local broker = LibStub and LibStub:GetLibrary("LibDataBroker-1.1", true)
-    local dbIcon = LibStub and LibStub:GetLibrary("LibDBIcon-1.0", true)
-    if broker and dbIcon then
-        db.minimap = db.minimap or { minimapPos = 135 }
-        local launcher = broker:NewDataObject("ForeverRogueAlerts", {
-            type = "launcher",
-            label = "Rogue Mini Suite",
-            icon = texture,
-            OnClick = ToggleSettings,
-            OnTooltipShow = function(tooltip)
-                tooltip:AddLine("Rogue Mini Suite")
-                tooltip:AddLine("Click to open settings.")
-            end,
-        })
-        dbIcon:Register("ForeverRogueAlerts", launcher, db.minimap)
-        _G.RMSHasLibDBIconLauncher=true
-        if db.minimap.hide then dbIcon:Hide("ForeverRogueAlerts") end
-        return
+local minimapButton
+local function ComputeMinimapAngle(dy, dx)
+    if math.atan2 then
+        return math.deg(math.atan2(dy, dx))
     end
+    if atan2 then
+        return atan2(dy, dx)
+    end
+    return 220
+end
 
-    -- Named, non-secure button so collectors can discover and reparent it.
+local function UpdateMinimapButtonPosition(button)
+    local btn = button or minimapButton or _G.ForeverRogueAlertsMinimapButton
+    if not (btn and Minimap and db) then return end
+    db.minimap = db.minimap or { minimapPos = 220 }
+    local angle = tonumber(db.minimap.minimapPos) or 220
+    local rad = math.rad(angle)
+    local width = Minimap.GetWidth and Minimap:GetWidth()
+    local radius = (type(width) == "number" and width > 40) and ((width / 2) + 5) or 80
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(rad) * radius, math.sin(rad) * radius)
+end
+
+local function CreateMinimapButton()
+    if minimapButton or not Minimap then return end
+    db.minimap = db.minimap or { minimapPos = 220 }
+    if db.minimap.minimapPos == nil then db.minimap.minimapPos = 220 end
+    local okTex, tex = pcall(C_Spell.GetSpellTexture, 5171)
+    local texture = (okTex and tex) or 132306
+
+    -- Named, rim-mounted, draggable button directly on Minimap so it is always
+    -- visible and never buried behind the top-left minimap frame or hidden in a broker.
     local button = CreateFrame("Button", "ForeverRogueAlertsMinimapButton", Minimap)
     button:SetSize(31, 31)
-    button:SetPoint("CENTER", Minimap, "TOPLEFT", 24, -24)
     button:SetFrameStrata("MEDIUM")
-    button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
-    button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    button:SetFrameLevel(math.max(8, (Minimap:GetFrameLevel() or 0) + 8))
+    button:SetMovable(true)
+    button:EnableMouse(true)
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button:RegisterForDrag("LeftButton")
+    button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
+
     local background = button:CreateTexture(nil, "BACKGROUND")
-    background:SetPoint("CENTER")
-    background:SetSize(24, 24)
+    background:SetPoint("CENTER", button, "CENTER", 0, 0)
+    background:SetSize(20, 20)
     background:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+
     local icon = button:CreateTexture(nil, "ARTWORK")
-    icon:SetPoint("CENTER")
-    icon:SetSize(19, 19)
+    icon:SetPoint("CENTER", button, "CENTER", 0, 0)
+    icon:SetSize(18, 18)
     icon:SetTexture(texture)
     icon:SetTexCoord(.08, .92, .08, .92)
+    if button.CreateMaskTexture and icon.AddMaskTexture then
+        local mask = button:CreateMaskTexture()
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(icon)
+        icon:AddMaskTexture(mask)
+    end
     button.icon = icon
+
     local border = button:CreateTexture(nil, "OVERLAY")
-    border:SetPoint("TOPLEFT")
+    border:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
     border:SetSize(53, 53)
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
     button:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("Rogue Mini Suite")
-        GameTooltip:AddLine("Click to open settings.")
+        GameTooltip:SetText("RogueSuiteLite", 1, 0.82, 0)
+        GameTooltip:AddLine("Left-click: Open settings", 1, 1, 1)
+        GameTooltip:AddLine("Right-click: Toggle Move / Preview", 1, 1, 1)
+        GameTooltip:AddLine("Drag: Move around minimap", 0.75, 0.75, 0.75)
         GameTooltip:Show()
     end)
-    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    button:SetScript("OnClick", function()
-        GameTooltip:Hide()
-        ToggleSettings()
+    button:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
     end)
-    if db.minimap and db.minimap.hide then button:Hide() end
+    button:SetScript("OnClick", function(_, mouseButton)
+        if GameTooltip then GameTooltip:Hide() end
+        if mouseButton == "RightButton" then
+            if _G.RogueMiniSuiteRevamp and _G.RogueMiniSuiteRevamp.PreviewAll then
+                _G.RogueMiniSuiteRevamp.PreviewAll()
+            else
+                Command(preview and "lock" or "move")
+            end
+        else
+            ToggleSettings()
+        end
+    end)
+    button:SetScript("OnDragStart", function(selfBtn)
+        selfBtn:LockHighlight()
+        selfBtn:SetScript("OnUpdate", function()
+            if not (Minimap and db) then return end
+            local mx, my = Minimap:GetCenter()
+            local scale = Minimap:GetEffectiveScale()
+            local cx, cy = GetCursorPosition()
+            if not (mx and my and scale and scale > 0 and cx and cy) then return end
+            local dx = (cx / scale) - mx
+            local dy = (cy / scale) - my
+            db.minimap = db.minimap or {}
+            db.minimap.minimapPos = math.floor(ComputeMinimapAngle(dy, dx) + 0.5)
+            UpdateMinimapButtonPosition(selfBtn)
+        end)
+    end)
+    button:SetScript("OnDragStop", function(selfBtn)
+        selfBtn:SetScript("OnUpdate", nil)
+        selfBtn:UnlockHighlight()
+    end)
+    button:SetScript("OnHide", function(selfBtn)
+        selfBtn:SetScript("OnUpdate", nil)
+    end)
+
+    minimapButton = button
+    UpdateMinimapButtonPosition(button)
+    button:SetShown(not (db.minimap and db.minimap.hide))
+end
+
+function ForeverRogueAlerts_OnAddonCompartmentClick()
+    if initialized and ToggleSettings then
+        ToggleSettings()
+    end
 end
 
 SlashCmdList.FOREVERROGUEALERTS = Command
@@ -1377,14 +1450,17 @@ _G.RogueMiniSuiteCore = {
     end,
     PlaceArc = function() PlaceArc(); Update() end,
     SetMinimapVisible = function(visible)
-        db.minimap=db.minimap or {minimapPos=135}
-        db.minimap.hide=not visible
-        local dbIcon=LibStub and LibStub:GetLibrary("LibDBIcon-1.0",true)
-        if dbIcon and _G.RMSHasLibDBIconLauncher then
-            if visible then dbIcon:Show("ForeverRogueAlerts") else dbIcon:Hide("ForeverRogueAlerts") end
+        db.minimap = db.minimap or { minimapPos = 220 }
+        db.minimap.hide = not visible
+        local b = minimapButton or _G.ForeverRogueAlertsMinimapButton
+        if not b and visible then
+            CreateMinimapButton()
+            b = minimapButton or _G.ForeverRogueAlertsMinimapButton
         end
-        local b=_G.ForeverRogueAlertsMinimapButton
-        if b then b:SetShown(visible) end
+        if b then
+            if visible then UpdateMinimapButtonPosition(b) end
+            b:SetShown(visible)
+        end
     end,
     Refresh = function() Update(); UpdateSlice() end,
     ShowLegacy = function() ToggleSettings() end,

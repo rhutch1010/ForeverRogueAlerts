@@ -19,7 +19,18 @@ local options = {style='A', scale=1, size=34, barWidth=116, barHeight=14, gap=10
     mh='Instant Poison', oh='Instant Poison', method='native', warn=true, debug=false,
     positions={}, showCharges=true, chargePlacement='end', timePlacement='center', iconTimer='radial', lowCharges=10, applyMethod='macro'}
 local function safe(v) return v ~= nil and (not issecretvalue or not issecretvalue(v)) end
-local function announce(s) print('|cff57dec5Rogue Mini Suite|r '..s) end
+local function getAddonVersion()
+    local v
+    if C_AddOns and C_AddOns.GetAddOnMetadata then
+        v = C_AddOns.GetAddOnMetadata('ForeverRogueAlerts', 'Version')
+    elseif GetAddOnMetadata then
+        v = GetAddOnMetadata('ForeverRogueAlerts', 'Version')
+    end
+    if not v or v == '' or v:find('@project%-version@') then return 'dev' end
+    if v:sub(1, 1):lower() == 'v' then return v end
+    return 'v' .. v
+end
+local function announce(s) print('|cff57dec5RogueSuiteLite|r '..s) end
 local function copyDefaults(t, defaults) for k,v in pairs(defaults) do if t[k]==nil then t[k]=v end end end
 local function backdrop(f, bg, edge)
     f:SetBackdrop({bgFile=WHITE, edgeFile='Interface\\Tooltips\\UI-Tooltip-Border',edgeSize=11,
@@ -1250,7 +1261,7 @@ local function createSettings()
     window:SetScript('OnDragStart',window.StartMoving);window:SetScript('OnDragStop',window.StopMovingOrSizing)
     backdrop(window)
     table.insert(UISpecialFrames,window:GetName())
-    label(window,'Rogue Mini Suite  |cff9cacb8v1.5.3|r',17,-12,'GameFontNormalLarge')
+    label(window,'RogueSuiteLite  |cff9cacb8'..getAddonVersion()..'|r',17,-12,'GameFontNormalLarge')
     local close=CreateFrame('Button',nil,window,'UIPanelCloseButton');close:SetPoint('TOPRIGHT',-5,-4)
     UI.nav={}; for i,category in ipairs(categories) do
         local labelText=category=='Poison Tracker' and 'Poison (Coming Soon)' or category
@@ -1325,7 +1336,7 @@ function R.Refresh(skipMenu)
 end
 function R.Report()
     if not db then return end
-    announce('Poison tracker: Coming Soon (disabled in v1.5.3).')
+    announce('Poison tracker: Coming Soon (disabled in '..getAddonVersion()..').')
     if _G.RogueMiniSuiteCombatTimers then _G.RogueMiniSuiteCombatTimers.Report() end
 
 end
