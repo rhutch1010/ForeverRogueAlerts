@@ -41,7 +41,7 @@ local function readableNumber(v)
     return type(v) == "number" and (not issecretvalue or not issecretvalue(v))
 end
 local function resetMotion(m)
-    m.start, m.length, m.endAt, m.lastDuration, m.lastEpoch, m.durationObj = nil, nil, nil, nil, nil, nil
+    m.start, m.length, m.modRate, m.endAt, m.lastDuration, m.lastEpoch, m.durationObj = nil, nil, nil, nil, nil, nil, nil
 end
 local function drawProgress(frame, remaining, total)
     if not readableNumber(remaining) or not readableNumber(total) or total <= 0 then return end
@@ -569,26 +569,12 @@ local function UpdateAlert(spell, hasTarget, inCombat)
             StableBarText(frame.waitLabel,spell.barName)
             spell.motionText=nil
         end
-        -- When timestamps are readable, the shared motion loop advances the bar
-        -- every frame. Otherwise hand the duration to the native engine, only
-        -- on a meaningful state transition, never at every 100 ms poll.
-        local start, length = cooldown and cooldown.startTime, cooldown and cooldown.duration
-        if readableNumber(start) and readableNumber(length) and length > 0 then
-            local remaining = start + length - GetTime()
-            if mode == "time" then
-                local t = string.format('%.1f', math.max(0, remaining))
-                StableBarText(frame.waitLabel, t)
-                spell.motionText = t
-            end
-            if shankMotion.start ~= start or shankMotion.length ~= length then
-                shankMotion.start, shankMotion.length = start, length
-                shankMotion.endAt = start + length
-                shankMotion.lastDuration = nil
-                shankMotion.lastEpoch = nil
-                shankMotion.durationObj = nil
-            end
-            drawProgress(frame, remaining, length)
-        elseif duration then
+        -- Prefer Blizzard's LuaDurationObject when readable (GetRemainingDuration and
+        -- GetTotalDuration default to RealTime, accounting for modRate natively).
+        -- Otherwise apply cooldown.modRate on readable startTime/duration, or hand
+        -- secret durations to SetTimerDuration and refresh on cooldown/aura updates.
+        local usedReadableDuration = false
+        if duration and (not duration.HasSecretValues or not duration:HasSecretValues()) then
             local okRem, rem
             if duration.GetRemainingDuration then
                 okRem, rem = pcall(duration.GetRemainingDuration, duration)
@@ -598,7 +584,7 @@ local function UpdateAlert(spell, hasTarget, inCombat)
                 okTot, tot = pcall(duration.GetTotalDuration, duration)
             end
             if okRem and okTot and readableNumber(rem) and readableNumber(tot) and tot > 0 then
-                shankMotion.start, shankMotion.length, shankMotion.endAt = nil, nil, nil
+                shankMotion.start, shankMotion.length, shankMotion.modRate, shankMotion.endAt = nil, nil, nil, nil
                 shankMotion.lastDuration = nil
                 shankMotion.lastEpoch = nil
                 shankMotion.durationObj = duration
@@ -608,25 +594,46 @@ local function UpdateAlert(spell, hasTarget, inCombat)
                     spell.motionText = t
                 end
                 drawProgress(frame, rem, tot)
-            else
-                shankMotion.start, shankMotion.length, shankMotion.endAt = nil, nil, nil
-                shankMotion.durationObj = nil
-                if mode == "time" then
-                    StableBarText(frame.waitLabel, "")
-                    spell.motionText = nil
-                end
-                if not shankMotion.lastDuration or shankMotion.lastEpoch ~= shankCooldownEpoch then
-                    if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(frame.cooldownBar) end
-                    local barTex = frame.cooldownBar.GetStatusBarTexture and frame.cooldownBar:GetStatusBarTexture()
-                    if barTex then barTex:SetAlpha(1) end
-                    local interp = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Immediate or 0
-                    local dir = Enum and Enum.StatusBarTimerDirection and Enum.StatusBarTimerDirection.RemainingTime or 1
-                    frame.cooldownBar:SetTimerDuration(duration, interp, dir)
-                    shankMotion.lastDuration = duration
-                    shankMotion.lastEpoch = shankCooldownEpoch
-                end
+                usedReadableDuration = true
             end
-        elseif mode == "time" then
+        end
+        local start, length = cooldown and cooldown.startTime, cooldown and cooldown.duration
+        local rate = (cooldown and readableNumber(cooldown.modRate) and cooldown.modRate > 0) and cooldown.modRate or 1
+        if not usedReadableDuration and readableNumber(start) and readableNumber(length) and length > 0 then
+            local realLength = length / rate
+            local endAt = start + realLength
+            local remaining = endAt - GetTime()
+            if mode == "time" then
+                local t = string.format('%.1f', math.max(0, remaining))
+                StableBarText(frame.waitLabel, t)
+                spell.motionText = t
+            end
+            if shankMotion.start ~= start or shankMotion.length ~= realLength or shankMotion.modRate ~= rate then
+                shankMotion.start, shankMotion.length, shankMotion.modRate = start, realLength, rate
+                shankMotion.endAt = endAt
+                shankMotion.lastDuration = nil
+                shankMotion.lastEpoch = nil
+                shankMotion.durationObj = nil
+            end
+            drawProgress(frame, remaining, realLength)
+        elseif not usedReadableDuration and duration then
+            shankMotion.start, shankMotion.length, shankMotion.modRate, shankMotion.endAt = nil, nil, nil, nil
+            shankMotion.durationObj = nil
+            if mode == "time" then
+                StableBarText(frame.waitLabel, "")
+                spell.motionText = nil
+            end
+            if not shankMotion.lastDuration or shankMotion.lastEpoch ~= shankCooldownEpoch then
+                if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(frame.cooldownBar) end
+                local barTex = frame.cooldownBar.GetStatusBarTexture and frame.cooldownBar:GetStatusBarTexture()
+                if barTex then barTex:SetAlpha(1) end
+                local interp = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Immediate or 0
+                local dir = Enum and Enum.StatusBarTimerDirection and Enum.StatusBarTimerDirection.RemainingTime or 1
+                frame.cooldownBar:SetTimerDuration(duration, interp, dir)
+                shankMotion.lastDuration = duration
+                shankMotion.lastEpoch = shankCooldownEpoch
+            end
+        elseif not usedReadableDuration and mode == "time" then
             StableBarText(frame.waitLabel, "")
             spell.motionText = nil
         end
@@ -889,7 +896,14 @@ local function DrawOriginalMotion(now)
             elseif spell==slice and sliceDisplayDuration and sliceDisplayDuration.GetRemainingDuration then
                 local ok,r=pcall(sliceDisplayDuration.GetRemainingDuration,sliceDisplayDuration)
                 if ok and readableNumber(r) then remaining=r end
-            elseif spell.key=='shank' and shankMotion.endAt then remaining=shankMotion.endAt-now end
+            elseif spell.key=='shank' then
+                if shankMotion.durationObj and shankMotion.durationObj.GetRemainingDuration then
+                    local ok,r=pcall(shankMotion.durationObj.GetRemainingDuration,shankMotion.durationObj)
+                    if ok and readableNumber(r) then remaining=r end
+                elseif shankMotion.endAt then
+                    remaining=shankMotion.endAt-now
+                end
+            end
             local custom=remaining and remaining>0
             if custom then
                 f.iconTimerLabel:Show()
@@ -923,22 +937,28 @@ local function DrawOriginalMotion(now)
     end
     if not (preview or previewKeys.shank) and db.shank and db.shank.style == "bar" then
         local mode = db.shank.barTextMode or (db.shank.showBarText == false and "none" or "name")
-        if shankMotion.endAt then
-            local remaining = shankMotion.endAt - now
-            drawProgress(spells[2].frame, remaining, shankMotion.length)
-            if mode == "time" then
-                local t = string.format("%.1f", math.max(0, remaining))
-                if spells[2].motionText ~= t then StableBarText(spells[2].frame.waitLabel, t); spells[2].motionText = t end
+        if shankMotion.durationObj then
+            local okRem, rem
+            if shankMotion.durationObj.GetRemainingDuration then
+                okRem, rem = pcall(shankMotion.durationObj.GetRemainingDuration, shankMotion.durationObj)
             end
-        elseif shankMotion.durationObj and shankMotion.durationObj.GetRemainingDuration and shankMotion.durationObj.GetTotalDuration then
-            local okRem, rem = pcall(shankMotion.durationObj.GetRemainingDuration, shankMotion.durationObj)
-            local okTot, tot = pcall(shankMotion.durationObj.GetTotalDuration, shankMotion.durationObj)
+            local okTot, tot
+            if shankMotion.durationObj.GetTotalDuration then
+                okTot, tot = pcall(shankMotion.durationObj.GetTotalDuration, shankMotion.durationObj)
+            end
             if okRem and okTot and readableNumber(rem) and readableNumber(tot) and tot > 0 then
                 drawProgress(spells[2].frame, rem, tot)
                 if mode == "time" then
                     local t = string.format("%.1f", math.max(0, rem))
                     if spells[2].motionText ~= t then StableBarText(spells[2].frame.waitLabel, t); spells[2].motionText = t end
                 end
+            end
+        elseif shankMotion.endAt and shankMotion.length and shankMotion.length > 0 then
+            local remaining = shankMotion.endAt - now
+            drawProgress(spells[2].frame, remaining, shankMotion.length)
+            if mode == "time" then
+                local t = string.format("%.1f", math.max(0, remaining))
+                if spells[2].motionText ~= t then StableBarText(spells[2].frame.waitLabel, t); spells[2].motionText = t end
             end
         end
     end
@@ -1463,6 +1483,16 @@ _G.RogueMiniSuiteCore = {
         end
     end,
     Refresh = function() Update(); UpdateSlice() end,
+    Report = function()
+        local id = spells[2].id
+        local cd = id and C_Spell.GetSpellCooldown(id)
+        local st = cd and readableNumber(cd.startTime) and string.format("%.2f", cd.startTime) or (cd and "secret" or "nil")
+        local dur = cd and readableNumber(cd.duration) and string.format("%.2f", cd.duration) or (cd and "secret" or "nil")
+        local rate = cd and readableNumber(cd.modRate) and string.format("%.3f", cd.modRate) or (cd and "secret" or "nil")
+        local mode = shankMotion.durationObj and "durationObj" or (shankMotion.endAt and "cooldown" or (shankMotion.lastDuration and "secretTimer" or "idle"))
+        print(string.format("|cff57dec5RogueSuiteLite shank|r id=%s mode=%s start=%s dur=%s modRate=%s epoch=%d",
+            tostring(id), mode, st, dur, rate, shankCooldownEpoch))
+    end,
     ShowLegacy = function() ToggleSettings() end,
     ResetAll = function()
         for _,spell in ipairs(alerts) do ResetSettings(spell);Place(spell) end
@@ -1548,7 +1578,11 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, spellID)
         end
         return
     elseif event == "SPELL_UPDATE_COOLDOWN" then
-        if isShankSpellID(arg1) or isShankSpellID(arg2) then
+        if arg1 == nil or isShankSpellID(arg1) or isShankSpellID(arg2) then
+            shankCooldownEpoch = shankCooldownEpoch + 1
+        end
+    elseif event == "UNIT_AURA" then
+        if shankMotion.lastDuration then
             shankCooldownEpoch = shankCooldownEpoch + 1
         end
     elseif event == "PLAYER_REGEN_ENABLED" then

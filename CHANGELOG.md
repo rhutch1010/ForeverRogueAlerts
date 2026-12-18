@@ -1,3 +1,7 @@
+## 1.5.7 — 2026-12-18
+- Fixed Shank cooldown bar draining slower than the actual cooldown by preferring readable `LuaDurationObject` real-time durations, applying `cooldown.modRate` on timestamp fallbacks, and refreshing secret `SetTimerDuration` bars on full `SPELL_UPDATE_COOLDOWN` (`spellID == nil`) and player `UNIT_AURA` updates (`ForeverRogueAlerts.lua`).
+- Added Shank cooldown diagnostics to `/fra diag` (`ForeverRogueAlerts.lua`, `RMSRevamp.lua`).
+
 ## 1.5.6 — 2026-12-17
 - Added a rim-mounted, draggable minimap button (Left-click settings, Right-click Move/Preview) and WoW Forever Addon Compartment support (`ForeverRogueAlerts.lua`, `ForeverRogueAlerts.toc`).
 - Updated the in-game title, chat prefix, and tooltips to `RogueSuiteLite`, and read the displayed version dynamically from the TOC metadata instead of a hardcoded string (`RMSRevamp.lua`, `ForeverRogueAlerts.lua`, `ForeverRogueAlerts.toc`).

@@ -1337,6 +1337,7 @@ end
 function R.Report()
     if not db then return end
     announce('Poison tracker: Coming Soon (disabled in '..getAddonVersion()..').')
+    if _G.RogueMiniSuiteCore and _G.RogueMiniSuiteCore.Report then _G.RogueMiniSuiteCore.Report() end
     if _G.RogueMiniSuiteCombatTimers then _G.RogueMiniSuiteCombatTimers.Report() end
 
 end
