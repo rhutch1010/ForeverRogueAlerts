@@ -1,3 +1,9 @@
+## 1.5.9 — 2026-12-29
+- Changed **Ability Timers** to show only active remaining duration once an ability is used (hiding cooldown countdowns until ready) (`RMSAbilityTimers.lua`, `RMSRevamp.lua`).
+- Added active target debuff duration tracking (Gouge, Kidney Shot, Cheap Shot, Blind, Sap, Expose Armor, Hemorrhage, Kick Silence) alongside active Rogue self-buffs (Blade Flurry, Adrenaline Rush, Evasion, Sprint, Cold Blood, Ghostly Strike, Vanish, Stealth) and discovered/custom spells (`RMSAbilityTimers.lua`).
+- Added secret-safe WoW Forever `GetUnitAuraInstanceIDs` + `UNIT_SPELLCAST_SUCCEEDED` -> `GetAuraDuration` binding so combat buffs and target debuffs track real engine durations and clear immediately on expiry, cancel, target switch, early CC break, or `IMMUNE` (`RMSAbilityTimers.lua`).
+- Updated the Ability Timers options tab to show `Self Buff` / `Target Debuff` labels and separate Self-buff and Target debuff color pickers (`RMSRevamp.lua`).
+
 ## 1.5.8 — 2026-12-29
 - Added the **Ability Timers** module (`RMSAbilityTimers.lua`) with a scrollable checkbox options tab in `/fra` to easily enable or disable timers for Blade Flurry, Adrenaline Rush, Evasion, Sprint, Cold Blood, Ghostly Strike, Vanish, Preparation, Premeditation, Kick, Gouge, Kidney Shot, Blind, Feint, Distract, Stealth, plus automatic spellbook cooldown discovery and manual Spell ID / Name additions (`RMSAbilityTimers.lua`, `RMSRevamp.lua`, `ForeverRogueAlerts.toc`, `deploy.ps1`).
 - Ability Timers displays active self-buff duration first, then cooldown countdown, with optional **Show ready in combat**, movable **Bars** or **Icons** display modes, 4 growth directions, and customizable colors/sizing (`RMSAbilityTimers.lua`, `RMSRevamp.lua`).

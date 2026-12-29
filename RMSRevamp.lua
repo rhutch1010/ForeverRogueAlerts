@@ -1205,35 +1205,14 @@ local function addPage(panel)
         sectionRule(panel,-80)
 
         if abilitySubTab=='abilities' then
-            button(panel,at.enabled and 'Timers: ON' or 'Timers: OFF',18,-90,110,24,function()
+            button(panel,at.enabled and 'Timers: ON' or 'Timers: OFF',18,-90,115,24,function()
                 writeValue('enabled',not at.enabled)
             end,'Enable or disable the Ability Timers group.')
-            button(panel,'Style: '..((at.style or 'bar')=='icon' and 'Icons' or 'Bars'),134,-90,118,24,function()
+            button(panel,'Style: '..((at.style or 'bar')=='icon' and 'Icons' or 'Bars'),139,-90,122,24,function()
                 writeValue('style',(at.style or 'bar')=='bar' and 'icon' or 'bar')
             end,'Switch between progress bars and ability icons.')
-
-            local readyHolder=CreateFrame('Button',nil,panel)
-            readyHolder:SetPoint('TOPLEFT',panel,'TOPLEFT',260,-90)
-            readyHolder:SetSize(198,24)
-            local readyCb=createCheckBox(readyHolder,at.showReadyInCombat==true,function(checked)
-                writeValue('showReadyInCombat',checked)
-            end)
-            readyCb:SetPoint('LEFT',readyHolder,'LEFT',4,0)
-            local readyLbl=readyHolder:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
-            readyLbl:SetPoint('LEFT',readyCb,'RIGHT',7,0)
-            readyLbl:SetText('Show ready in combat')
-            readyHolder:SetScript('OnClick',function()
-                local nextVal=not (at.showReadyInCombat==true)
-                readyCb:SetChecked(nextVal);readyCb.SyncStyle(nextVal)
-                writeValue('showReadyInCombat',nextVal)
-            end)
-            readyHolder:SetScript('OnEnter',function(self)
-                GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
-                GameTooltip:SetText('Show ready in combat')
-                GameTooltip:AddLine('Shows checked abilities as ready while you are in combat. Active buffs always display first, then cooldown countdowns.',1,1,1,true)
-                GameTooltip:Show()
-            end)
-            readyHolder:SetScript('OnLeave',function() GameTooltip:Hide() end)
+            local modeNote=label(panel,'Shows active duration left once used',270,-95,'GameFontHighlightSmall')
+            modeNote:SetTextColor(.70,.82,.90,1)
 
             label(panel,'Abilities to track:',18,-126,'GameFontNormalSmall')
             button(panel,'All',196,-122,52,22,function()
@@ -1355,7 +1334,7 @@ local function addPage(panel)
                 else
                     local tag=row:CreateFontString(nil,'OVERLAY','GameFontDisableSmall')
                     tag:SetPoint('RIGHT',row,'RIGHT',-8,0)
-                    tag:SetText(entry.buffIds and 'Buff + CD' or 'Cooldown')
+                    tag:SetText(entry.track=='debuff' and 'Target Debuff' or entry.track=='buff' and 'Self Buff' or 'Buff / Debuff')
                     tag:SetTextColor(.56,.66,.74,.9)
                 end
 
@@ -1368,10 +1347,12 @@ local function addPage(panel)
                     GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
                     GameTooltip:SetText(entry.name)
                     GameTooltip:AddLine('Spell ID: '..tostring(entry.activeSpellID or (entry.ids and entry.ids[1]) or '?'),.75,.85,.92)
-                    if entry.buffIds then
-                        GameTooltip:AddLine('Tracks active buff duration first, then cooldown.',1,1,1,true)
+                    if entry.track=='debuff' then
+                        GameTooltip:AddLine('Shows remaining debuff time on your target once applied.',1,1,1,true)
+                    elseif entry.track=='buff' then
+                        GameTooltip:AddLine('Shows remaining active buff time on you once used.',1,1,1,true)
                     else
-                        GameTooltip:AddLine('Tracks ability cooldown.',1,1,1,true)
+                        GameTooltip:AddLine('Shows remaining active buff or target debuff time once used.',1,1,1,true)
                     end
                     GameTooltip:Show()
                 end)
@@ -1394,7 +1375,7 @@ local function addPage(panel)
             addBox:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
             button(panel,'Add',380,-491,78,23,submitAdd,'Add any extra spell by numeric Spell ID or exact spell name.')
 
-            local fb=label(panel,(abilityFeedback~='' and abilityFeedback) or 'Spellbook cooldowns are discovered automatically.',18,-524,'GameFontHighlightSmall')
+            local fb=label(panel,(abilityFeedback~='' and abilityFeedback) or 'Tracks active buff & target debuff duration (hides cooldowns).',18,-524,'GameFontHighlightSmall')
             fb:SetTextColor(.70,.82,.90,1)
         else
             local isBar=(at.style or 'bar')=='bar'
@@ -1439,12 +1420,10 @@ local function addPage(panel)
                     swatchFunc=function() writeValue(colorKey,{ColorPickerFrame:GetColorRGB()},true) end,
                     cancelFunc=function() writeValue(colorKey,old,true) end})
             end
-            button(panel,'Buff color',18,colorY,142,24,function() pickAbilityColor('buffColor',{.95,.74,.22}) end,
-                'Bar fill and highlight border color while an ability buff is active.')
-            button(panel,'Cooldown color',166,colorY,142,24,function() pickAbilityColor('cooldownColor',{.24,.68,.86}) end,
-                'Bar fill color while an ability is on cooldown.')
-            button(panel,'Ready color',314,colorY,144,24,function() pickAbilityColor('readyColor',{.22,.56,.36}) end,
-                'Bar fill color when Show ready in combat is enabled.')
+            button(panel,'Self-buff color',18,colorY,212,24,function() pickAbilityColor('buffColor',{.95,.74,.22}) end,
+                'Bar fill and icon border color for active self-buffs (Blade Flurry, Sprint, etc.).')
+            button(panel,'Target debuff color',243,colorY,215,24,function() pickAbilityColor('debuffColor',{.84,.32,.56}) end,
+                'Bar fill and icon border color for active target debuffs (Gouge, Kidney Shot, Blind, etc.).')
 
             local actionY=colorY-40
             button(panel,previews.abilities and 'Lock preview' or 'Move / Preview',18,actionY,212,25,function() R.Preview('abilities') end)
