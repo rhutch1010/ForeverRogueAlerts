@@ -1,3 +1,9 @@
+## 1.5.8 — 2026-12-29
+- Added the **Ability Timers** module (`RMSAbilityTimers.lua`) with a scrollable checkbox options tab in `/fra` to easily enable or disable timers for Blade Flurry, Adrenaline Rush, Evasion, Sprint, Cold Blood, Ghostly Strike, Vanish, Preparation, Premeditation, Kick, Gouge, Kidney Shot, Blind, Feint, Distract, Stealth, plus automatic spellbook cooldown discovery and manual Spell ID / Name additions (`RMSAbilityTimers.lua`, `RMSRevamp.lua`, `ForeverRogueAlerts.toc`, `deploy.ps1`).
+- Ability Timers displays active self-buff duration first, then cooldown countdown, with optional **Show ready in combat**, movable **Bars** or **Icons** display modes, 4 growth directions, and customizable colors/sizing (`RMSAbilityTimers.lua`, `RMSRevamp.lua`).
+- Fixed Shank bar remaining-time text disappearing during secret in-combat cooldowns by passing `LuaDurationObject:GetRemainingDuration()` directly to `FontString:SetFormattedText`, and prevented stale fixed-digit timer cells when hiding or switching modes (`ForeverRogueAlerts.lua`).
+- Applied the same secret-safe countdown text rendering to Slice and Dice and Ability Timers bars (`ForeverRogueAlerts.lua`, `RMSAbilityTimers.lua`).
+
 ## 1.5.7 — 2026-12-18
 - Fixed Shank cooldown bar draining slower than the actual cooldown by preferring readable `LuaDurationObject` real-time durations, applying `cooldown.modRate` on timestamp fallbacks, and refreshing secret `SetTimerDuration` bars on full `SPELL_UPDATE_COOLDOWN` (`spellID == nil`) and player `UNIT_AURA` updates (`ForeverRogueAlerts.lua`).
 - Added Shank cooldown diagnostics to `/fra diag` (`ForeverRogueAlerts.lua`, `RMSRevamp.lua`).

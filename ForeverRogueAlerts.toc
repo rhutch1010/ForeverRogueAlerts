@@ -12,4 +12,5 @@ RMSPixelRender.lua
 ForeverRogueAlerts.lua
 RMSCombatTimers.lua
 RMSEnergy.lua
+RMSAbilityTimers.lua
 RMSRevamp.lua

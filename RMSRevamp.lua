@@ -6,7 +6,8 @@ local R = {}
 _G.RogueMiniSuiteRevamp = R
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
 local db, window, section, comboFrame
-local previews={poison=false,combo=false,swing=false,bleed=false,energy=false,core=false,riposte=false,shank=false,snd=false}
+local abilitySubTab, abilityFeedback = 'abilities', ''
+local previews={poison=false,combo=false,swing=false,bleed=false,energy=false,core=false,riposte=false,shank=false,snd=false,abilities=false}
 local UI = {}
 local activeDropdown
 local positioningGrid, gridLines
@@ -610,6 +611,8 @@ end
 local function writeValue(key,value,skipMenu)
     if section=='Energy Bar' then
         if _G.RogueMiniSuiteEnergy then _G.RogueMiniSuiteEnergy.Configure(key,value) end
+    elseif section=='Ability Timers' then
+        if _G.RogueMiniSuiteAbilityTimers then _G.RogueMiniSuiteAbilityTimers.Configure(key,value) end
     elseif section=='Swing Timers' or section=='Bleed Timers' then
         local keyname=section=='Swing Timers' and 'swing' or 'bleed'
         if _G.RogueMiniSuiteCombatTimers then _G.RogueMiniSuiteCombatTimers.Configure(keyname,key,value) end
@@ -708,6 +711,7 @@ local positioningTargets={
  {label='Riposte',module='riposte',type='core',key='riposte'},
  {label='Shank',module='shank',type='core',key='shank'},
  {label='Slice and Dice',module='snd',type='core',key='snd'},
+ {label='Ability Timers',module='abilities',type='abilities'},
  {label='Combo Points / Shadow Arc',module='combo',type='arc'},
  {label='Swing - Main Hand',module='swing',type='row',key='mh'},
  {label='Swing - Off Hand',module='swing',type='row',key='oh'},
@@ -810,6 +814,10 @@ function R.NudgeSelected(dx,dy)
   c.x=(c.x or 0)+dx/(c.scale or 1)
   c.y=(c.y or 0)+dy/(c.scale or 1)
   if _G.RogueMiniSuiteEnergy then _G.RogueMiniSuiteEnergy.Configure('x',c.x) end
+ elseif item.type=='abilities' then
+  if _G.RogueMiniSuiteAbilityTimers then
+   _G.RogueMiniSuiteAbilityTimers.Nudge(dx/pixel,dy/pixel)
+  end
  end
 end
 function R.PreviewSelected()
@@ -1037,6 +1045,7 @@ local function addPage(panel)
             local settings=target.type=='core' and db[target.key]
                 or target.type=='row' and db[target.module]
                 or target.type=='energy' and db.energy
+                or target.type=='abilities' and db.abilityTimers
                 or target.type=='arc' and db.arc
             return target,settings
         end
@@ -1063,8 +1072,15 @@ local function addPage(panel)
                         _G.RogueMiniSuiteCore.Place(target.key)
                     elseif target.type=='energy' and _G.RogueMiniSuiteEnergy then
                         _G.RogueMiniSuiteEnergy.Configure('borderColor',color)
+                    elseif target.type=='abilities' and _G.RogueMiniSuiteAbilityTimers then
+                        _G.RogueMiniSuiteAbilityTimers.Configure('borderColor',color)
                     end
-                else R.Refresh(true) end
+                else
+                    if target.type=='abilities' and _G.RogueMiniSuiteAbilityTimers then
+                        _G.RogueMiniSuiteAbilityTimers.Layout()
+                    end
+                    R.Refresh(true)
+                end
             end
             ColorPickerFrame:SetupColorPickerAndShow({r=old[1],g=old[2],b=old[3],hasOpacity=false,
                 swatchFunc=function()
@@ -1088,7 +1104,8 @@ local function addPage(panel)
                 borderSettings.rowBorders=borderSettings.rowBorders or {}
                 borderKey=selected.key
             end
-        elseif selected.type=='energy' then borderSettings=db.energy;borderKey='border' end
+        elseif selected.type=='energy' then borderSettings=db.energy;borderKey='border'
+        elseif selected.type=='abilities' then borderSettings=db.abilityTimers;borderKey='border' end
         if borderSettings then
             local enabled
             if selected.type=='row' then
@@ -1102,6 +1119,9 @@ local function addPage(panel)
                 elseif selected.type=='core' then
                     borderSettings[borderKey]=not enabled
                     if _G.RogueMiniSuiteCore then _G.RogueMiniSuiteCore.Place(selected.key) end
+                elseif selected.type=='abilities' then
+                    borderSettings[borderKey]=not enabled
+                    if _G.RogueMiniSuiteAbilityTimers then _G.RogueMiniSuiteAbilityTimers.Configure('border',not enabled) end
                 else
                     borderSettings[borderKey]=not enabled
                     if _G.RogueMiniSuiteEnergy then _G.RogueMiniSuiteEnergy.Configure('border',not enabled) end
@@ -1133,6 +1153,306 @@ local function addPage(panel)
         end,'Records recent swing and aura events for troubleshooting. Use /fra diag to print the report.')
         label(panel,'Poison tracking and application: Coming Soon.',18,-229)
         label(panel,'Disabled until a Rogue can verify client behavior.',18,-257)
+    elseif section=='Ability Timers' then
+        local AT=_G.RogueMiniSuiteAbilityTimers
+        local at=db.abilityTimers
+        if not AT or not at then label(panel,'Module still initializing',18,-70);return end
+        local function createCheckBox(parent,checked,onToggle)
+            local cb=CreateFrame('CheckButton',nil,parent,'BackdropTemplate')
+            cb:SetSize(18,18)
+            cb:SetBackdrop({bgFile=WHITE,edgeFile='Interface\\Tooltips\\UI-Tooltip-Border',
+                edgeSize=6,insets={left=2,right=2,top=2,bottom=2}})
+            local checkTex=cb:CreateTexture(nil,'ARTWORK')
+            checkTex:SetTexture('Interface\\Buttons\\UI-CheckBox-Check')
+            checkTex:SetPoint('TOPLEFT',cb,'TOPLEFT',-3,3)
+            checkTex:SetPoint('BOTTOMRIGHT',cb,'BOTTOMRIGHT',3,-3)
+            cb:SetCheckedTexture(checkTex)
+            local hl=cb:CreateTexture(nil,'HIGHLIGHT')
+            hl:SetTexture('Interface\\Buttons\\UI-CheckBox-Highlight')
+            hl:SetBlendMode('ADD')
+            hl:SetAllPoints(cb)
+            local function syncStyle(isChecked)
+                if isChecked then
+                    cb:SetBackdropColor(.16,.24,.30,.98)
+                    cb:SetBackdropBorderColor(.86,.70,.31,1)
+                else
+                    cb:SetBackdropColor(.08,.10,.14,.95)
+                    cb:SetBackdropBorderColor(.36,.44,.52,.90)
+                end
+            end
+            cb:SetChecked(checked==true)
+            syncStyle(checked==true)
+            cb:SetScript('OnClick',function(self)
+                local state=self:GetChecked()==true
+                syncStyle(state)
+                if onToggle then onToggle(state) end
+            end)
+            cb.SyncStyle=syncStyle
+            return cb
+        end
+
+        local tabAbil=button(panel,'Abilities',18,-48,136,24,function() abilitySubTab='abilities';rebuild() end,
+            'Check or uncheck Rogue abilities to track.')
+        local tabApp=button(panel,'Appearance',160,-48,136,24,function() abilitySubTab='appearance';rebuild() end,
+            'Configure bars vs icons, colors, size, and growth direction.')
+        if abilitySubTab=='abilities' then
+            tabAbil._selected=true;tabAbil:SetBackdropColor(.34,.40,.44,1);tabAbil:SetBackdropBorderColor(.86,.70,.31,1)
+        else
+            tabApp._selected=true;tabApp:SetBackdropColor(.34,.40,.44,1);tabApp:SetBackdropBorderColor(.86,.70,.31,1)
+        end
+        button(panel,previews.abilities and 'Lock preview' or 'Move / Preview',308,-48,150,24,function() R.Preview('abilities') end,
+            'Show animated preview timers and drag to move the Ability Timers group.')
+        sectionRule(panel,-80)
+
+        if abilitySubTab=='abilities' then
+            button(panel,at.enabled and 'Timers: ON' or 'Timers: OFF',18,-90,110,24,function()
+                writeValue('enabled',not at.enabled)
+            end,'Enable or disable the Ability Timers group.')
+            button(panel,'Style: '..((at.style or 'bar')=='icon' and 'Icons' or 'Bars'),134,-90,118,24,function()
+                writeValue('style',(at.style or 'bar')=='bar' and 'icon' or 'bar')
+            end,'Switch between progress bars and ability icons.')
+
+            local readyHolder=CreateFrame('Button',nil,panel)
+            readyHolder:SetPoint('TOPLEFT',panel,'TOPLEFT',260,-90)
+            readyHolder:SetSize(198,24)
+            local readyCb=createCheckBox(readyHolder,at.showReadyInCombat==true,function(checked)
+                writeValue('showReadyInCombat',checked)
+            end)
+            readyCb:SetPoint('LEFT',readyHolder,'LEFT',4,0)
+            local readyLbl=readyHolder:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+            readyLbl:SetPoint('LEFT',readyCb,'RIGHT',7,0)
+            readyLbl:SetText('Show ready in combat')
+            readyHolder:SetScript('OnClick',function()
+                local nextVal=not (at.showReadyInCombat==true)
+                readyCb:SetChecked(nextVal);readyCb.SyncStyle(nextVal)
+                writeValue('showReadyInCombat',nextVal)
+            end)
+            readyHolder:SetScript('OnEnter',function(self)
+                GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+                GameTooltip:SetText('Show ready in combat')
+                GameTooltip:AddLine('Shows checked abilities as ready while you are in combat. Active buffs always display first, then cooldown countdowns.',1,1,1,true)
+                GameTooltip:Show()
+            end)
+            readyHolder:SetScript('OnLeave',function() GameTooltip:Hide() end)
+
+            label(panel,'Abilities to track:',18,-126,'GameFontNormalSmall')
+            button(panel,'All',196,-122,52,22,function()
+                AT.SetAllTracked(true,at.showUnlearned==true);rebuild()
+            end,'Check all visible abilities.')
+            button(panel,'None',254,-122,56,22,function()
+                AT.SetAllTracked(false,true);rebuild()
+            end,'Uncheck all abilities.')
+            button(panel,at.showUnlearned and 'Unlearned: SHOW' or 'Unlearned: HIDE',316,-122,142,22,function()
+                at.showUnlearned=not at.showUnlearned;rebuild()
+            end,'Show or hide Rogue abilities you have not learned yet.')
+
+            local listBox=CreateFrame('Frame',nil,panel,'BackdropTemplate')
+            listBox:SetPoint('TOPLEFT',panel,'TOPLEFT',18,-150)
+            listBox:SetSize(440,330)
+            backdrop(listBox,{.04,.055,.08,.96},{.31,.39,.48,.85})
+
+            local scroll=CreateFrame('ScrollFrame',nil,listBox)
+            scroll:SetPoint('TOPLEFT',listBox,'TOPLEFT',6,-6)
+            scroll:SetPoint('BOTTOMRIGHT',listBox,'BOTTOMRIGHT',-22,6)
+            scroll:EnableMouseWheel(true)
+
+            local content=CreateFrame('Frame',nil,scroll)
+            content:SetWidth(410)
+            scroll:SetScrollChild(content)
+
+            local scrollBar=CreateFrame('Slider',nil,listBox,'BackdropTemplate')
+            scrollBar:SetPoint('TOPRIGHT',listBox,'TOPRIGHT',-5,-6)
+            scrollBar:SetPoint('BOTTOMRIGHT',listBox,'BOTTOMRIGHT',-5,6)
+            scrollBar:SetWidth(12)
+            scrollBar:SetOrientation('VERTICAL')
+            scrollBar:SetBackdrop({bgFile=WHITE,edgeFile='Interface\\Tooltips\\UI-Tooltip-Border',edgeSize=6,insets={left=2,right=2,top=2,bottom=2}})
+            scrollBar:SetBackdropColor(.05,.07,.10,.95)
+            scrollBar:SetBackdropBorderColor(.28,.35,.43,.8)
+            local thumb=scrollBar:CreateTexture(nil,'OVERLAY')
+            thumb:SetColorTexture(.48,.58,.68,.85)
+            thumb:SetSize(8,28)
+            scrollBar:SetThumbTexture(thumb)
+            scrollBar:SetValueStep(1)
+
+            local entries={}
+            for _,entry in ipairs(AT.GetCatalog()) do
+                if entry.known or entry.source=='custom' or at.showUnlearned then
+                    entries[#entries+1]=entry
+                end
+            end
+
+            local rowH=26
+            local contentH=math.max(318,#entries*rowH+4)
+            content:SetHeight(contentH)
+            local maxScroll=math.max(0,contentH-318)
+            scrollBar:SetMinMaxValues(0,maxScroll)
+            scrollBar:SetValue(0)
+            scrollBar:SetShown(maxScroll>0)
+            scrollBar:SetScript('OnValueChanged',function(_,val)
+                scroll:SetVerticalScroll(val)
+            end)
+            scroll:SetScript('OnMouseWheel',function(_,delta)
+                if maxScroll<=0 then return end
+                local cur=scrollBar:GetValue()
+                local nextVal=math.max(0,math.min(maxScroll,cur-delta*rowH*2))
+                scrollBar:SetValue(nextVal)
+            end)
+
+            if #entries==0 then
+                local empty=content:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+                empty:SetPoint('TOPLEFT',content,'TOPLEFT',8,-10)
+                empty:SetText('No learned abilities found. Toggle "Unlearned: SHOW" or add a Spell ID below.')
+            end
+
+            for idx,entry in ipairs(entries) do
+                local row=CreateFrame('Button',nil,content)
+                row:SetPoint('TOPLEFT',content,'TOPLEFT',0,-(idx-1)*rowH)
+                row:SetSize(408,rowH-2)
+                local rowBg=row:CreateTexture(nil,'BACKGROUND')
+                rowBg:SetAllPoints(row)
+                rowBg:SetColorTexture(idx%2==0 and .07 or .05,idx%2==0 and .095 or .07,idx%2==0 and .13 or .10,.65)
+                local rowHl=row:CreateTexture(nil,'HIGHLIGHT')
+                rowHl:SetAllPoints(row)
+                rowHl:SetColorTexture(.20,.28,.38,.55)
+
+                local checked=AT.IsTracked(entry.key)
+                local cb=createCheckBox(row,checked,function(state)
+                    AT.SetTracked(entry.key,state)
+                end)
+                cb:SetPoint('LEFT',row,'LEFT',4,0)
+
+                local icon=row:CreateTexture(nil,'ARTWORK')
+                icon:SetSize(18,18)
+                icon:SetPoint('LEFT',cb,'RIGHT',8,0)
+                icon:SetTexture(entry.icon or 134400)
+                icon:SetTexCoord(.08,.92,.08,.92)
+                if not entry.known and entry.source~='custom' then
+                    icon:SetDesaturated(true);icon:SetAlpha(.6)
+                end
+
+                local nameFs=row:CreateFontString(nil,'OVERLAY','GameFontHighlightSmall')
+                nameFs:SetPoint('LEFT',icon,'RIGHT',8,0)
+                nameFs:SetJustifyH('LEFT')
+                if entry.known then
+                    nameFs:SetText(entry.name)
+                    nameFs:SetTextColor(.95,.95,.95,1)
+                elseif entry.source=='custom' then
+                    nameFs:SetText(entry.name..' |cff88a0b8(custom)|r')
+                    nameFs:SetTextColor(.92,.92,.95,1)
+                else
+                    nameFs:SetText(entry.name..' |cff7c8690(not learned)|r')
+                    nameFs:SetTextColor(.62,.66,.70,1)
+                end
+
+                if entry.source=='custom' then
+                    local del=button(row,'x',382,-2,22,20,function()
+                        AT.RemoveCustomSpell(entry.key)
+                        abilityFeedback='Removed '..entry.name..'.'
+                        rebuild()
+                    end,'Remove this custom spell from the list.')
+                    del:ClearAllPoints()
+                    del:SetPoint('RIGHT',row,'RIGHT',-4,0)
+                else
+                    local tag=row:CreateFontString(nil,'OVERLAY','GameFontDisableSmall')
+                    tag:SetPoint('RIGHT',row,'RIGHT',-8,0)
+                    tag:SetText(entry.buffIds and 'Buff + CD' or 'Cooldown')
+                    tag:SetTextColor(.56,.66,.74,.9)
+                end
+
+                row:SetScript('OnClick',function()
+                    local nextState=not AT.IsTracked(entry.key)
+                    cb:SetChecked(nextState);cb.SyncStyle(nextState)
+                    AT.SetTracked(entry.key,nextState)
+                end)
+                row:SetScript('OnEnter',function(self)
+                    GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
+                    GameTooltip:SetText(entry.name)
+                    GameTooltip:AddLine('Spell ID: '..tostring(entry.activeSpellID or (entry.ids and entry.ids[1]) or '?'),.75,.85,.92)
+                    if entry.buffIds then
+                        GameTooltip:AddLine('Tracks active buff duration first, then cooldown.',1,1,1,true)
+                    else
+                        GameTooltip:AddLine('Tracks ability cooldown.',1,1,1,true)
+                    end
+                    GameTooltip:Show()
+                end)
+                row:SetScript('OnLeave',function() GameTooltip:Hide() end)
+            end
+
+            label(panel,'Add Spell ID / Name:',18,-496,'GameFontNormalSmall')
+            local addBox=CreateFrame('EditBox',nil,panel,'InputBoxTemplate')
+            addBox:SetSize(218,22);addBox:SetPoint('TOPLEFT',panel,'TOPLEFT',152,-491)
+            addBox:SetAutoFocus(false)
+            local function submitAdd()
+                local text=addBox:GetText()
+                addBox:ClearFocus()
+                local ok,msg=AT.AddCustomSpell(text)
+                abilityFeedback=msg or ''
+                if ok then addBox:SetText('') end
+                rebuild()
+            end
+            addBox:SetScript('OnEnterPressed',submitAdd)
+            addBox:SetScript('OnEscapePressed',function(self) self:ClearFocus() end)
+            button(panel,'Add',380,-491,78,23,submitAdd,'Add any extra spell by numeric Spell ID or exact spell name.')
+
+            local fb=label(panel,(abilityFeedback~='' and abilityFeedback) or 'Spellbook cooldowns are discovered automatically.',18,-524,'GameFontHighlightSmall')
+            fb:SetTextColor(.70,.82,.90,1)
+        else
+            local isBar=(at.style or 'bar')=='bar'
+            cycleRow(panel,-92,'Display style',{'bar','icon'},at.style or 'bar',function(v) writeValue('style',v) end,
+                'Bar shows progress bars; Icon shows ability icons with radial swipe and countdown.')
+            cycleRow(panel,-124,'Growth direction',{'down','up','right','left'},at.grow or 'down',function(v) writeValue('grow',v) end,
+                'Direction additional active timers stack from your anchor position.')
+            if isBar then
+                cycleRow(panel,-156,'Bar text',{'both','time','name','none'},at.barTextMode or 'both',function(v) writeValue('barTextMode',v) end,
+                    'Choose whether bars display name + time, time only, name only, or no text.')
+                fieldRow(panel,-194,'Scale','scale',.5,2.5,.05,at.scale or 1,'Overall scale of the Ability Timers group.')
+                fieldRow(panel,-228,'Bar width','barWidth',60,360,2,at.barWidth or 170,'Bar width in UI units.')
+                fieldRow(panel,-262,'Bar height','barHeight',12,46,1,at.barHeight or 20,'Bar height in UI units.')
+                fieldRow(panel,-296,'Spacing','spacing',0,24,1,at.spacing or 4,'Gap between stacked timers.')
+                button(panel,at.showIcon==false and 'Bar icon: OFF' or 'Bar icon: ON',18,-334,212,24,function()
+                    writeValue('showIcon',at.showIcon==false)
+                end,'Show or hide the spell icon beside each bar.')
+                button(panel,at.border==false and 'Border: OFF' or 'Border: ON',243,-334,215,24,function()
+                    writeValue('border',at.border==false)
+                end,'Toggle the crisp 1-pixel border around bars and icons.')
+            else
+                cycleRow(panel,-156,'Icon shape',{'square','round'},at.iconShape or 'square',function(v) writeValue('iconShape',v) end)
+                cycleRow(panel,-188,'Timer location',{'center','below'},at.iconTimerPosition or 'center',function(v) writeValue('iconTimerPosition',v) end)
+                fieldRow(panel,-226,'Scale','scale',.5,2.5,.05,at.scale or 1,'Overall scale of the Ability Timers group.')
+                fieldRow(panel,-260,'Icon size','iconSize',22,72,1,at.iconSize or 38,'Width and height of each ability icon.')
+                fieldRow(panel,-294,'Spacing','spacing',0,24,1,at.spacing or 4,'Gap between icons.')
+                fieldRow(panel,-328,'Timer font size','iconFontSize',8,24,1,at.iconFontSize or 13,'Font size of countdown text.')
+                button(panel,at.clockTimer==false and 'Swipe: OFF' or 'Swipe: ON',18,-364,142,24,function()
+                    writeValue('clockTimer',at.clockTimer==false)
+                end,'Toggle radial cooldown sweep over icons.')
+                button(panel,at.iconTimerText==false and 'Timer text: OFF' or 'Timer text: ON',166,-364,142,24,function()
+                    writeValue('iconTimerText',at.iconTimerText==false)
+                end,'Toggle countdown numbers on icons.')
+                button(panel,at.border==false and 'Border: OFF' or 'Border: ON',314,-364,144,24,function()
+                    writeValue('border',at.border==false)
+                end,'Toggle the crisp 1-pixel border around square icons.')
+            end
+            local colorY=isBar and -376 or -406
+            local function pickAbilityColor(colorKey,fallback)
+                local old={unpack(at[colorKey] or fallback)}
+                ColorPickerFrame:SetupColorPickerAndShow({r=old[1],g=old[2],b=old[3],hasOpacity=false,
+                    swatchFunc=function() writeValue(colorKey,{ColorPickerFrame:GetColorRGB()},true) end,
+                    cancelFunc=function() writeValue(colorKey,old,true) end})
+            end
+            button(panel,'Buff color',18,colorY,142,24,function() pickAbilityColor('buffColor',{.95,.74,.22}) end,
+                'Bar fill and highlight border color while an ability buff is active.')
+            button(panel,'Cooldown color',166,colorY,142,24,function() pickAbilityColor('cooldownColor',{.24,.68,.86}) end,
+                'Bar fill color while an ability is on cooldown.')
+            button(panel,'Ready color',314,colorY,144,24,function() pickAbilityColor('readyColor',{.22,.56,.36}) end,
+                'Bar fill color when Show ready in combat is enabled.')
+
+            local actionY=colorY-40
+            button(panel,previews.abilities and 'Lock preview' or 'Move / Preview',18,actionY,212,25,function() R.Preview('abilities') end)
+            button(panel,'Reset layout & colors',243,actionY,215,25,function()
+                if InCombatLockdown() then announce('Reset after combat.');return end
+                AT.Reset();rebuild()
+            end,'Resets Ability Timers position, size, and colors while keeping your checked abilities.')
+        end
     else
         local key=section=='Riposte' and 'riposte' or section=='Shank' and 'shank' or 'snd'
         local cfg=db[key]
@@ -1246,7 +1566,7 @@ local function addPage(panel)
         sectionRule(panel,-203)
     end
 end
-local categories={'General','Riposte','Shank','Slice and Dice','Combo Points','Poison Tracker','Swing Timers','Bleed Timers','Energy Bar','Developer'}
+local categories={'General','Riposte','Shank','Slice and Dice','Ability Timers','Combo Points','Poison Tracker','Swing Timers','Bleed Timers','Energy Bar','Developer'}
 rebuild=function()
     if not window or not window:IsShown() then return end
     if window.panel then window.panel:Hide();window.panel:SetParent(nil);window.panel=nil end
@@ -1265,7 +1585,7 @@ local function createSettings()
     local close=CreateFrame('Button',nil,window,'UIPanelCloseButton');close:SetPoint('TOPRIGHT',-5,-4)
     UI.nav={}; for i,category in ipairs(categories) do
         local labelText=category=='Poison Tracker' and 'Poison (Coming Soon)' or category
-        local b=button(window,labelText,15,-49-(i-1)*43,151,32,function()if category~='Poison Tracker' then section=category;rebuild() end end,
+        local b=button(window,labelText,15,-49-(i-1)*38,151,29,function()if category~='Poison Tracker' then section=category;rebuild() end end,
             category=='Poison Tracker' and 'Poison application and tracking await live testing. Disabled for this release.' or nil)
         if category=='Poison Tracker' then b:SetEnabled(false);b:SetAlpha(.65) end
         b.category=category;UI.nav[#UI.nav+1]=b
@@ -1299,16 +1619,18 @@ local function synchronizePreview()
         _G.RogueMiniSuiteCombatTimers.Preview(previews.bleed==true,'bleed')
     end
     if _G.RogueMiniSuiteEnergy then _G.RogueMiniSuiteEnergy.Preview(previews.energy==true) end
+    if _G.RogueMiniSuiteAbilityTimers then _G.RogueMiniSuiteAbilityTimers.Preview(previews.abilities==true) end
     -- Poison tracking/application intentionally inactive in this release.
     comboLayout()
 end
 function R.Preview(module)
     if InCombatLockdown() then announce('Move/preview requires leaving combat.');return end
     module=type(module)=='string' and module or (section=='Poison Tracker' and 'poison' or section=='Combo Points' and 'combo' or
-        section=='Swing Timers' and 'swing' or section=='Bleed Timers' and 'bleed' or section=='Energy Bar' and 'energy' or 'core')
+        section=='Swing Timers' and 'swing' or section=='Bleed Timers' and 'bleed' or section=='Energy Bar' and 'energy' or
+        section=='Ability Timers' and 'abilities' or 'core')
     if module=='poison' then announce('Poison Tracker: Coming Soon.');return end
     local enabled=previews.all or not previews[module]
-    for _,key in ipairs({'core','riposte','shank','snd','combo','poison','swing','bleed','energy'}) do previews[key]=false end
+    for _,key in ipairs({'core','riposte','shank','snd','combo','poison','swing','bleed','energy','abilities'}) do previews[key]=false end
     previews.all=false
     previews[module]=module~='poison' and enabled or false
     synchronizePreview()
@@ -1319,7 +1641,7 @@ function R.PreviewAll()
     if InCombatLockdown() then announce('Preview requires leaving combat.');return end
     local enabled=not previews.all
     previews.all=enabled
-    for _,key in ipairs({'core','riposte','shank','snd','combo','poison','swing','bleed','energy'}) do previews[key]=(key~='poison') and enabled or false end
+    for _,key in ipairs({'core','riposte','shank','snd','combo','poison','swing','bleed','energy','abilities'}) do previews[key]=(key~='poison') and enabled or false end
     synchronizePreview()
     R.Refresh()
     announce(enabled and 'All trackers unlocked with simulated timers.' or 'All trackers locked.')
@@ -1332,6 +1654,7 @@ function R.Refresh(skipMenu)
     if _G.RogueMiniSuiteCore then _G.RogueMiniSuiteCore.PlaceArc() end
     if _G.RogueMiniSuiteCombatTimers then _G.RogueMiniSuiteCombatTimers.Refresh() end
     if _G.RogueMiniSuiteEnergy then _G.RogueMiniSuiteEnergy.Refresh() end
+    if _G.RogueMiniSuiteAbilityTimers then _G.RogueMiniSuiteAbilityTimers.Refresh() end
     if not skipMenu then rebuild() end
 end
 function R.Report()
@@ -1339,6 +1662,7 @@ function R.Report()
     announce('Poison tracker: Coming Soon (disabled in '..getAddonVersion()..').')
     if _G.RogueMiniSuiteCore and _G.RogueMiniSuiteCore.Report then _G.RogueMiniSuiteCore.Report() end
     if _G.RogueMiniSuiteCombatTimers then _G.RogueMiniSuiteCombatTimers.Report() end
+    if _G.RogueMiniSuiteAbilityTimers then _G.RogueMiniSuiteAbilityTimers.Report() end
 
 end
 local nextTick=0
@@ -1352,6 +1676,7 @@ function R.Initialize(coredb)
     db.poison.positions=db.poison.positions or {}
     if _G.RogueMiniSuiteCombatTimers then _G.RogueMiniSuiteCombatTimers.Initialize(db);_G.RogueMiniSuiteCombatTimers.Debug(db.timerDebug) end
     if _G.RogueMiniSuiteEnergy then _G.RogueMiniSuiteEnergy.Initialize(db) end
+    if _G.RogueMiniSuiteAbilityTimers then _G.RogueMiniSuiteAbilityTimers.Initialize(db) end
     db.arc.visualStyle=db.arc.visualStyle or 'shadow'
     createCombo();createSettings();R.Refresh()
     updateGrid()

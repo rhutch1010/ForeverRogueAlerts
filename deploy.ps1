@@ -37,6 +37,7 @@ $RuntimeItems = @(
     'ForeverRogueAlerts.lua',
     'RMSCombatTimers.lua',
     'RMSEnergy.lua',
+    'RMSAbilityTimers.lua',
     'RMSRevamp.lua',
     'Arc',
     'Art',

@@ -81,7 +81,21 @@ local function ApplyBarColors(spell)
 end
 
 local function StableBarText(label,value)
+ if not label then return end
  if PIX and PIX.TimerLabel then PIX.TimerLabel(label,value) else label:SetText(value) end
+end
+
+local function SecretBarTimeText(label, durationObj)
+ if not label or not durationObj or not durationObj.GetRemainingDuration then return false end
+ local okRem, rem = pcall(durationObj.GetRemainingDuration, durationObj)
+ if not okRem or rem == nil then return false end
+ if label.rmsTimerCells then label.rmsTimerCells:Hide() end
+ if label.rmsDecimalParts then
+  for _, piece in ipairs(label.rmsDecimalParts) do piece:Hide() end
+ end
+ label:Show()
+ local okFmt = pcall(label.SetFormattedText, label, "%.1f", rem)
+ return okFmt == true
 end
 
 local function Place(spell)
@@ -112,7 +126,13 @@ local function Place(spell)
         px / settings.scale, py / settings.scale)
     frame.icon:SetShown(settings.style == "icon")
     frame.readyLabel:SetShown(settings.style == "text" or (isBar and showText))
-    frame.waitLabel:SetShown(isBar and showText)
+    if isBar and showText then
+        frame.waitLabel:Show()
+    elseif PIX and PIX.HideTimerLabel then
+        PIX.HideTimerLabel(frame.waitLabel)
+    else
+        frame.waitLabel:Hide()
+    end
     local tc=settings.textColor or {.85,.88,.90}
     frame.waitLabel:SetTextColor(tc[1],tc[2],tc[3],1)
     frame.readyLabel:SetTextColor(tc[1],tc[2],tc[3],1)
@@ -563,11 +583,14 @@ local function UpdateAlert(spell, hasTarget, inCombat)
     if showBar then
         local mode=db[spell.key].barTextMode or (db[spell.key].showBarText==false and "none" or "name")
         if mode=="none" then
-            StableBarText(frame.waitLabel,"")
+            if PIX and PIX.HideTimerLabel then PIX.HideTimerLabel(frame.waitLabel) else frame.waitLabel:Hide() end
             spell.motionText=nil
         elseif mode=="name" then
+            frame.waitLabel:Show()
             StableBarText(frame.waitLabel,spell.barName)
             spell.motionText=nil
+        else
+            frame.waitLabel:Show()
         end
         -- Prefer Blizzard's LuaDurationObject when readable (GetRemainingDuration and
         -- GetTotalDuration default to RealTime, accounting for modRate natively).
@@ -620,8 +643,10 @@ local function UpdateAlert(spell, hasTarget, inCombat)
             shankMotion.start, shankMotion.length, shankMotion.modRate, shankMotion.endAt = nil, nil, nil, nil
             shankMotion.durationObj = nil
             if mode == "time" then
-                StableBarText(frame.waitLabel, "")
                 spell.motionText = nil
+                if not SecretBarTimeText(frame.waitLabel, duration) then
+                    StableBarText(frame.waitLabel, "")
+                end
             end
             if not shankMotion.lastDuration or shankMotion.lastEpoch ~= shankCooldownEpoch then
                 if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(frame.cooldownBar) end
@@ -872,7 +897,11 @@ local function UpdateSlice()
         end
         if mode=="time" and duration.GetRemainingDuration then
             local ok,remaining=pcall(duration.GetRemainingDuration,duration)
-            if ok and type(remaining)=="number" then StableBarText(frame.waitLabel,string.format("%.1f",math.max(0,remaining))) end
+            if ok and readableNumber(remaining) then
+                StableBarText(frame.waitLabel,string.format("%.1f",math.max(0,remaining)))
+            elseif not SecretBarTimeText(frame.waitLabel, duration) then
+                StableBarText(frame.waitLabel, "")
+            end
         end
     end
     if style == 'icon' then
@@ -960,6 +989,8 @@ local function DrawOriginalMotion(now)
                 local t = string.format("%.1f", math.max(0, remaining))
                 if spells[2].motionText ~= t then StableBarText(spells[2].frame.waitLabel, t); spells[2].motionText = t end
             end
+        elseif shankMotion.lastDuration and mode == "time" then
+            SecretBarTimeText(spells[2].frame.waitLabel, shankMotion.lastDuration)
         end
     end
     if db.snd and db.snd.style == "bar" and sliceDisplayDuration then
@@ -980,9 +1011,13 @@ local function DrawOriginalMotion(now)
             total = estimatedLength
         end
         if remaining and total then drawProgress(slice.frame, remaining, total) end
-        if remaining and db.snd.barTextMode == "time" then
-            local t=string.format("%.1f", math.max(0, remaining))
-            if slice.motionText~=t then StableBarText(slice.frame.waitLabel,t);slice.motionText=t end
+        if db.snd.barTextMode == "time" then
+            if remaining then
+                local t=string.format("%.1f", math.max(0, remaining))
+                if slice.motionText~=t then StableBarText(slice.frame.waitLabel,t);slice.motionText=t end
+            else
+                SecretBarTimeText(slice.frame.waitLabel, sliceDisplayDuration)
+            end
         end
     end
 end
