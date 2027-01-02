@@ -1710,6 +1710,12 @@ function T.Initialize(coredb)
                     for _, id in ipairs(arg2.updatedAuraInstanceIDs) do
                         if accessible(id) then
                             tr.recentUpdated[id] = ts
+                            for _, b in pairs(activeBindings) do
+                                if b.unit == unit and b.auraInstanceID == id then
+                                    local freshDur = fetchAuraDuration(unit, id)
+                                    if freshDur then b.durationObj = freshDur end
+                                end
+                            end
                         end
                     end
                 end

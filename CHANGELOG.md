@@ -1,3 +1,8 @@
+## 1.5.10 — 2027-01-02
+- Fixed **Bleed Timers** (Rupture and Garrote) ignoring talent-extended durations in combat by prioritizing the live engine `LuaDurationObject` from `C_UnitAuras.GetAuraDuration('target', auraInstanceID)` over hardcoded base formulas, rendering secret remaining seconds via `SetFormattedText`, and re-fetching durations on `UNIT_AURA` updates (`RMSCombatTimers.lua`).
+- Upgraded **Slice and Dice** to bind directly to the player's real `auraInstanceID` and `C_UnitAuras.GetAuraDuration('player', auraInstanceID)` in combat so talents, combo points, set bonuses, refreshes, and early cancellations all reflect the actual buff duration, and added Slice and Dice diagnostics to `/fra diag` (`ForeverRogueAlerts.lua`).
+- Added `UNIT_AURA` refresh re-fetching for extended active buffs/debuffs in **Ability Timers** (`RMSAbilityTimers.lua`).
+
 ## 1.5.9 — 2026-12-29
 - Changed **Ability Timers** to show only active remaining duration once an ability is used (hiding cooldown countdowns until ready) (`RMSAbilityTimers.lua`, `RMSRevamp.lua`).
 - Added active target debuff duration tracking (Gouge, Kidney Shot, Cheap Shot, Blind, Sap, Expose Armor, Hemorrhage, Kick Silence) alongside active Rogue self-buffs (Blade Flurry, Adrenaline Rush, Evasion, Sprint, Cold Blood, Ghostly Strike, Vanish, Stealth) and discovered/custom spells (`RMSAbilityTimers.lua`).

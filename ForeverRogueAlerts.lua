@@ -42,6 +42,7 @@ local function readableNumber(v)
 end
 local function resetMotion(m)
     m.start, m.length, m.modRate, m.endAt, m.lastDuration, m.lastEpoch, m.durationObj = nil, nil, nil, nil, nil, nil, nil
+    m.lastSwipeDuration, m.lastSwipeEpoch = nil, nil
 end
 local function drawProgress(frame, remaining, total)
     if not readableNumber(remaining) or not readableNumber(total) or total <= 0 then return end
@@ -786,13 +787,99 @@ local function Update()
     UpdateArc(hasTarget)
 end
 
--- Prefer the actual aura. The cast estimate is only displayed while the
--- client restricts the player aura lookup.
+-- Prefer the actual aura (direct non-secret lookup or secret-safe
+-- GetUnitAuraInstanceIDs + GetAuraDuration binding). The cast estimate is
+-- only a last-resort fallback if the client does not expose player aura IDs.
 local estimatedEnd, estimatedDuration, estimatedLength, comboPoints, comboTime, sliceCastAt
 local talentRank = 0
 local sliceTimerKind
 local sliceDisplayDuration
 local previewEnd
+local sliceKnownPlayerIDs = {}
+local sliceRecentAdded = {}
+local sliceRecentUpdated = {}
+local sliceHasBaseline = false
+local sliceIDsReadable = false
+local sliceAuraInstanceID = nil
+local sliceAuraDuration = nil
+local sliceAuraEpoch = 0
+
+local function accessibleVal(v)
+    return v ~= nil and (not issecretvalue or not issecretvalue(v))
+end
+
+local function isSliceSpellID(spellID)
+    if not accessibleVal(spellID) then return false end
+    if slice.id and spellID == slice.id then return true end
+    for _, id in ipairs(slice.ids) do
+        if spellID == id then return true end
+    end
+    if slice.name and C_Spell and C_Spell.GetSpellName then
+        local ok, n = pcall(C_Spell.GetSpellName, spellID)
+        if ok and accessibleVal(n) and n == slice.name then return true end
+    end
+    return false
+end
+
+local function scanSlicePlayerAuraIDs(isInit, now)
+    local ids = {}
+    local readable = false
+    if C_UnitAuras and C_UnitAuras.GetUnitAuraInstanceIDs then
+        local ok, list = pcall(C_UnitAuras.GetUnitAuraInstanceIDs, "player", "HELPFUL")
+        if ok and accessibleVal(list) and (not canaccesstable or canaccesstable(list)) and type(list) == "table" then
+            readable = true
+            for _, id in ipairs(list) do
+                if accessibleVal(id) then
+                    ids[id] = true
+                else
+                    readable = false
+                end
+            end
+        end
+    end
+    if not isInit and sliceHasBaseline and readable then
+        for id in pairs(ids) do
+            if not sliceKnownPlayerIDs[id] then
+                sliceRecentAdded[id] = now
+            end
+        end
+    end
+    if readable then
+        sliceKnownPlayerIDs = ids
+        sliceHasBaseline = true
+    end
+    sliceIDsReadable = readable
+    for id, ts in pairs(sliceRecentAdded) do
+        if (now - ts) > 0.70 or (readable and not ids[id]) then
+            sliceRecentAdded[id] = nil
+        end
+    end
+    for id, ts in pairs(sliceRecentUpdated) do
+        if (now - ts) > 0.70 or (readable and not ids[id]) then
+            sliceRecentUpdated[id] = nil
+        end
+    end
+    return ids, readable
+end
+
+local function collectNonSlicePlayerAuraIDs()
+    local others = {}
+    if not C_UnitAuras or not C_UnitAuras.GetAuraDataByIndex then return others end
+    for i = 1, 40 do
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok or aura == nil then break end
+        if accessibleVal(aura) and (not canaccesstable or canaccesstable(aura)) and type(aura) == "table" then
+            local aid = readableNumber(aura.auraInstanceID)
+            local sid = readableNumber(aura.spellId)
+            local name = accessibleVal(aura.name) and type(aura.name) == "string" and aura.name or nil
+            local isSnd = (sid and isSliceSpellID(sid)) or (name and slice.name and name == slice.name)
+            if aid and (sid or name) and not isSnd then
+                others[aid] = true
+            end
+        end
+    end
+    return others
+end
 
 local function RefreshSliceTalent()
     local group = C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup
@@ -825,14 +912,25 @@ local function RememberComboPoints()
 end
 
 local function ReadSliceAura()
+    local now = GetTime()
+    local playerIDs, idsReadable = scanSlicePlayerAuraIDs(not sliceHasBaseline, now)
     local restricted = false
+
+    -- 1. Direct non-secret player aura lookup (works out of combat / when unrestricted).
     for _, id in ipairs(slice.ids) do
         local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
         if not ok or issecretvalue(aura) then
             restricted = true
         elseif aura then
+            local aid = readableNumber(aura.auraInstanceID)
             local durationOK, duration = pcall(C_UnitAuras.GetAuraDuration, "player", aura.auraInstanceID)
             if durationOK and duration then
+                if aid and sliceAuraInstanceID ~= aid then
+                    sliceAuraInstanceID = aid
+                    sliceAuraEpoch = sliceAuraEpoch + 1
+                end
+                sliceAuraDuration = duration
+                sliceCastAt = nil
                 return duration, false
             end
             restricted = true
@@ -840,6 +938,106 @@ local function ReadSliceAura()
             restricted = true
         end
     end
+    -- Also try scanning player HELPFUL by name when readable (in case Forever uses an alternate rank ID).
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex and slice.name then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or aura == nil then break end
+            if accessibleVal(aura) and (not canaccesstable or canaccesstable(aura)) and type(aura) == "table" then
+                local sid = readableNumber(aura.spellId)
+                local name = accessibleVal(aura.name) and type(aura.name) == "string" and aura.name or nil
+                if (sid and isSliceSpellID(sid)) or (name and name == slice.name) then
+                    local aid = readableNumber(aura.auraInstanceID)
+                    local durationOK, duration = pcall(C_UnitAuras.GetAuraDuration, "player", aura.auraInstanceID)
+                    if durationOK and duration then
+                        if aid and sliceAuraInstanceID ~= aid then
+                            sliceAuraInstanceID = aid
+                            sliceAuraEpoch = sliceAuraEpoch + 1
+                        end
+                        sliceAuraDuration = duration
+                        sliceCastAt = nil
+                        return duration, false
+                    end
+                elseif not sid and not name then
+                    restricted = true
+                end
+            else
+                restricted = true
+            end
+        end
+    end
+
+    -- 2. Cast-correlated secret auraInstanceID binding -> real engine LuaDurationObject
+    -- (automatically includes ALL talents, set bonuses, combo points, and refreshes).
+    if sliceCastAt and (now - sliceCastAt) <= 0.55 and idsReadable then
+        local others = collectNonSlicePlayerAuraIDs()
+        local matchedID, bestDelta
+        for id, addedAt in pairs(sliceRecentAdded) do
+            if playerIDs[id] and not others[id] then
+                local delta = math.abs(addedAt - sliceCastAt)
+                if delta <= 0.50 and (not bestDelta or delta < bestDelta) then
+                    matchedID, bestDelta = id, delta
+                end
+            end
+        end
+        if not matchedID and sliceAuraInstanceID and playerIDs[sliceAuraInstanceID] then
+            local updAt = sliceRecentUpdated[sliceAuraInstanceID]
+            if updAt and math.abs(updAt - sliceCastAt) <= 0.50 then
+                matchedID = sliceAuraInstanceID
+            end
+        end
+        if not matchedID then
+            for id, updAt in pairs(sliceRecentUpdated) do
+                if playerIDs[id] and not others[id] then
+                    local delta = math.abs(updAt - sliceCastAt)
+                    if delta <= 0.45 and (not bestDelta or delta < bestDelta) then
+                        matchedID, bestDelta = id, delta
+                    end
+                end
+            end
+        end
+        if matchedID then
+            sliceRecentAdded[matchedID] = nil
+            sliceRecentUpdated[matchedID] = nil
+            local durOK, durObj = pcall(C_UnitAuras.GetAuraDuration, "player", matchedID)
+            if durOK and durObj then
+                sliceAuraInstanceID = matchedID
+                sliceAuraDuration = durObj
+                sliceAuraEpoch = sliceAuraEpoch + 1
+                sliceCastAt = nil
+                estimatedEnd, estimatedDuration, estimatedLength = nil, nil, nil
+                return durObj, false
+            end
+        end
+    end
+
+    if sliceAuraInstanceID then
+        if idsReadable and not playerIDs[sliceAuraInstanceID] then
+            -- Buff dropped, expired, or was right-clicked off.
+            sliceAuraInstanceID = nil
+            sliceAuraDuration = nil
+            estimatedEnd, estimatedDuration, estimatedLength = nil, nil, nil
+        else
+            if not sliceAuraDuration then
+                local durOK, durObj = pcall(C_UnitAuras.GetAuraDuration, "player", sliceAuraInstanceID)
+                if durOK and durObj then sliceAuraDuration = durObj end
+            end
+            if sliceAuraDuration then
+                local expired = false
+                if sliceAuraDuration.HasExpired then
+                    local okExp, isExp = pcall(sliceAuraDuration.HasExpired, sliceAuraDuration)
+                    if okExp and accessibleVal(isExp) and isExp == true then expired = true end
+                end
+                if not expired then
+                    return sliceAuraDuration, false
+                else
+                    sliceAuraInstanceID = nil
+                    sliceAuraDuration = nil
+                end
+            end
+        end
+    end
+
     return nil, restricted
 end
 
@@ -858,11 +1056,17 @@ local function UpdateSlice()
         duration, restricted = ReadSliceAura()
         if duration then
             kind = "aura"
-        elseif restricted and InCombatLockdown() and estimatedEnd and estimatedEnd > GetTime() then
+        elseif restricted and not sliceIDsReadable and InCombatLockdown() and estimatedEnd and estimatedEnd > GetTime() then
             duration, kind = estimatedDuration, "estimate"
-        elseif not sliceCastAt or GetTime() - sliceCastAt > .25 then
+        elseif not sliceCastAt or GetTime() - sliceCastAt > .55 then
             estimatedEnd, estimatedDuration, estimatedLength = nil, nil, nil
+            sliceCastAt = nil
         end
+    else
+        sliceAuraInstanceID = nil
+        sliceAuraDuration = nil
+        estimatedEnd, estimatedDuration, estimatedLength = nil, nil, nil
+        sliceCastAt = nil
     end
 
     sliceTimerKind = kind
@@ -874,6 +1078,7 @@ local function UpdateSlice()
         SyncIconOutline(slice, false)
         resetMotion(sliceMotion)
         sliceMotion.lastKind = nil
+        sliceMotion.lastEpoch = nil
         frame.swipe:Clear()
         return
     end
@@ -887,13 +1092,22 @@ local function UpdateSlice()
     frame.estimate:SetShown(kind == "estimate")
     if style == "bar" then
         local mode=db.snd.barTextMode or (db.snd.showBarText==false and "none" or "name")
-        StableBarText(frame.waitLabel,mode=="none" and "" or mode=="name" and ((kind=="estimate" and "~ " or "")..slice.barName) or "")
+        if mode=="none" then
+            if PIX and PIX.HideTimerLabel then PIX.HideTimerLabel(frame.waitLabel) else frame.waitLabel:Hide() end
+        elseif mode=="name" then
+            frame.waitLabel:Show()
+            StableBarText(frame.waitLabel,(kind=="estimate" and "~ " or "")..slice.barName)
+        else
+            frame.waitLabel:Show()
+        end
         frame.estimate:Hide()
-        if sliceMotion.lastDuration ~= duration or sliceMotion.lastKind ~= kind then
+        if sliceMotion.lastDuration ~= duration or sliceMotion.lastKind ~= kind or sliceMotion.lastEpoch ~= sliceAuraEpoch then
             if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(frame.cooldownBar) end
+            local barTex = frame.cooldownBar.GetStatusBarTexture and frame.cooldownBar:GetStatusBarTexture()
+            if barTex then barTex:SetAlpha(1) end
             frame.cooldownBar:SetTimerDuration(duration, Enum.StatusBarInterpolation.Immediate,
                 Enum.StatusBarTimerDirection.RemainingTime)
-            sliceMotion.lastDuration, sliceMotion.lastKind = duration, kind
+            sliceMotion.lastDuration, sliceMotion.lastKind, sliceMotion.lastEpoch = duration, kind, sliceAuraEpoch
         end
         if mode=="time" and duration.GetRemainingDuration then
             local ok,remaining=pcall(duration.GetRemainingDuration,duration)
@@ -905,8 +1119,14 @@ local function UpdateSlice()
         end
     end
     if style == 'icon' then
-        frame.swipe:SetCooldownFromDurationObject(duration)
+        if sliceMotion.lastSwipeDuration ~= duration or sliceMotion.lastSwipeEpoch ~= sliceAuraEpoch then
+            frame.swipe:SetCooldownFromDurationObject(duration)
+            sliceMotion.lastSwipeDuration = duration
+            sliceMotion.lastSwipeEpoch = sliceAuraEpoch
+        end
     else
+        sliceMotion.lastSwipeDuration = nil
+        sliceMotion.lastSwipeEpoch = nil
         frame.swipe:Clear()
     end
 end
@@ -1033,7 +1253,11 @@ local function RecordSliceCast()
     estimatedLength = length
     estimatedDuration = C_DurationUtil.CreateDuration()
     estimatedDuration:SetTimeFromStart(now, length)
-    C_Timer.After(0, UpdateSlice)
+    UpdateSlice()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.05, UpdateSlice)
+        C_Timer.After(0.20, UpdateSlice)
+    end
 end
 
 local function ResetSettings(spell)
@@ -1527,6 +1751,8 @@ _G.RogueMiniSuiteCore = {
         local mode = shankMotion.durationObj and "durationObj" or (shankMotion.endAt and "cooldown" or (shankMotion.lastDuration and "secretTimer" or "idle"))
         print(string.format("|cff57dec5RogueSuiteLite shank|r id=%s mode=%s start=%s dur=%s modRate=%s epoch=%d",
             tostring(id), mode, st, dur, rate, shankCooldownEpoch))
+        print(string.format("|cff57dec5RogueSuiteLite snd|r kind=%s auraID=%s idsReadable=%s epoch=%d",
+            tostring(sliceTimerKind), tostring(sliceAuraInstanceID), tostring(sliceIDsReadable), sliceAuraEpoch))
     end,
     ShowLegacy = function() ToggleSettings() end,
     ResetAll = function()
@@ -1605,7 +1831,7 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, spellID)
         Update()
         return
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        if not issecretvalue(spellID) and (spellID == slice.ids[1] or spellID == slice.ids[2]) then
+        if isSliceSpellID(spellID) then
             RecordSliceCast()
         elseif isShankSpellID(spellID) then
             shankCooldownEpoch = shankCooldownEpoch + 1
@@ -1617,6 +1843,30 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, spellID)
             shankCooldownEpoch = shankCooldownEpoch + 1
         end
     elseif event == "UNIT_AURA" then
+        if arg1 == "player" and accessibleVal(arg2) and (not canaccesstable or canaccesstable(arg2)) and type(arg2) == "table" then
+            local ts = GetTime()
+            if accessibleVal(arg2.addedAuras) and (not canaccesstable or canaccesstable(arg2.addedAuras)) and type(arg2.addedAuras) == "table" then
+                for _, aura in ipairs(arg2.addedAuras) do
+                    if type(aura) == "table" and accessibleVal(aura) and (not canaccesstable or canaccesstable(aura)) and accessibleVal(aura.auraInstanceID) then
+                        sliceRecentAdded[aura.auraInstanceID] = ts
+                    end
+                end
+            end
+            if accessibleVal(arg2.updatedAuraInstanceIDs) and (not canaccesstable or canaccesstable(arg2.updatedAuraInstanceIDs)) and type(arg2.updatedAuraInstanceIDs) == "table" then
+                for _, id in ipairs(arg2.updatedAuraInstanceIDs) do
+                    if accessibleVal(id) then
+                        sliceRecentUpdated[id] = ts
+                        if sliceAuraInstanceID and id == sliceAuraInstanceID then
+                            local durOK, freshDur = pcall(C_UnitAuras.GetAuraDuration, "player", id)
+                            if durOK and freshDur then
+                                sliceAuraDuration = freshDur
+                                sliceAuraEpoch = sliceAuraEpoch + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
         if shankMotion.lastDuration then
             shankCooldownEpoch = shankCooldownEpoch + 1
         end
@@ -1634,6 +1884,7 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, spellID)
     end
     if event == "PLAYER_LOGIN" then
         initialized = true
+        scanSlicePlayerAuraIDs(true, GetTime())
         CreateMinimapButton()
         if _G.RogueMiniSuiteRevamp and _G.RogueMiniSuiteRevamp.Initialize then _G.RogueMiniSuiteRevamp.Initialize(db) end
     end

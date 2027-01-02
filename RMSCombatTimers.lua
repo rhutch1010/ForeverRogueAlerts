@@ -146,19 +146,28 @@ local function barData(module,key,now)
  if not targetAlive() then return nil,nil,false end
  local a=auras[key]
  if a and a.targetEpoch==targetEpoch then
-  if a.expires and number(a.expires) and a.duration and number(a.duration) then
-   local rem=a.expires-now
-   if rem>=0 then return rem,a.duration,true,nil,a.isEstimate end
-  elseif a.durationObj then
+  -- Always prefer the live engine LuaDurationObject (reflects actual server
+  -- duration including talents, combo points, and refreshes) over any estimate.
+  if a.durationObj then
+   if a.durationObj.HasExpired then
+    local okExp,expired=pcall(a.durationObj.HasExpired,a.durationObj)
+    if okExp and accessible(expired) and expired==true then
+     return nil,nil,false
+    end
+   end
    local okRem,rem
    if a.durationObj.GetRemainingDuration then okRem,rem=pcall(a.durationObj.GetRemainingDuration,a.durationObj) end
    local okTot,tot
    if a.durationObj.GetTotalDuration then okTot,tot=pcall(a.durationObj.GetTotalDuration,a.durationObj) end
    if okRem and okTot and number(rem) and number(tot) and tot>0 then
-    if rem>=0 then return rem,tot,true,nil,false end
-   else
-    return nil,nil,true,a.durationObj,false
+    if rem>=0 then return rem,tot,true,nil,false,a.refreshEpoch end
+    return nil,nil,false
    end
+   return nil,nil,true,a.durationObj,false,a.refreshEpoch
+  end
+  if a.expires and number(a.expires) and a.duration and number(a.duration) then
+   local rem=a.expires-now
+   if rem>=0 then return rem,a.duration,true,nil,a.isEstimate,a.refreshEpoch end
   end
  end
  return nil,nil,false
@@ -223,7 +232,7 @@ local function updateBleedTicks(row,key,c,total,active,aura)
 end
 local function refreshRow(module,key,now)
  local row=bars[module][key];if not row then return end
- local c=config[module];local remain,total,active,durationObj,isEstimate=barData(module,key,now)
+ local c=config[module];local remain,total,active,durationObj,isEstimate,durationEpoch=barData(module,key,now)
  local listed=(c[key]~=false)
  row.frame:SetShown(c.enabled and listed and (preview[module] or active or (module=='bleed' and c.unknown and targetValid()) or (module=='swing' and c.showIdle)))
  -- A row may stay visible in an unknown/idle state without a valid timer.
@@ -240,6 +249,7 @@ local function refreshRow(module,key,now)
  end
  if not row.frame:IsShown() then
   row.lastDurationObj=nil
+  row.lastDurationEpoch=nil
   if module=='bleed' then
    for _,line in ipairs(row.tickMarkers) do line:Hide() end
    row.tickSignature=nil
@@ -256,7 +266,7 @@ local function refreshRow(module,key,now)
  -- Swing bars GROW as the swing advances; bleed bars count DOWN.
  local fraction=0
  if durationObj then
-  if row.lastDurationObj~=durationObj then
+  if row.lastDurationObj~=durationObj or row.lastDurationEpoch~=durationEpoch then
    if PIX and PIX.ReleaseFraction then PIX.ReleaseFraction(row.bar) end
    local barTex=row.bar.GetStatusBarTexture and row.bar:GetStatusBarTexture()
    if barTex then barTex:SetAlpha(1) end
@@ -264,9 +274,11 @@ local function refreshRow(module,key,now)
    local dir=Enum and Enum.StatusBarTimerDirection and Enum.StatusBarTimerDirection.RemainingTime or 1
    row.bar:SetTimerDuration(durationObj,interp,dir)
    row.lastDurationObj=durationObj
+   row.lastDurationEpoch=durationEpoch
   end
  else
   row.lastDurationObj=nil
+  row.lastDurationEpoch=nil
   fraction=(active and remain and total and total>0) and math.max(0,math.min(1,(module=='swing' and (total-remain) or remain)/total)) or 0
   if PIX and PIX.DrawFraction and active and remain and total and total>0 then
    PIX.DrawFraction(row.bar,fraction,{cr,cg,cb,1},false)
@@ -284,24 +296,46 @@ local function refreshRow(module,key,now)
  end
  local labelText=c.labels and (key=='mh' and 'MH' or key=='oh' and 'OH' or key=='rupture' and 'Rupture' or 'Garrote') or ''
  if labelText~=row.lastLabel then row.label:SetText(labelText);row.lastLabel=labelText end
- local txt=''
- if c.text~='none' then
-  if not active then txt=module=='bleed' and 'UNKNOWN' or '--'
-  elseif durationObj then txt=''
-  elseif c.text=='elapsed' then txt=formatTime(total-remain)
-  elseif c.text=='both' then txt=formatTime(remain)..' / '..formatTime(total)
-  else txt=(isEstimate and '~' or '')..formatTime(remain) end
+ local showRemaining=c.style~='C' and (module=='bleed' and (c.bleedTextMode or 'time')~='none' or module~='bleed' and c.text~='none') and c.width>=75
+ local wantSecretTime=showRemaining and durationObj and ((module=='bleed' and (c.bleedTextMode or 'time')=='time') or (module~='bleed' and c.text~='none'))
+ local usedSecretText=false
+ if wantSecretTime and durationObj.GetRemainingDuration then
+  local okRem,rem=pcall(durationObj.GetRemainingDuration,durationObj)
+  if okRem and rem~=nil then
+   if row.remaining.rmsTimerCells then row.remaining.rmsTimerCells:Hide() end
+   row.remaining:Show()
+   local okFmt=pcall(row.remaining.SetFormattedText,row.remaining,'%.1f',rem)
+   if okFmt then
+    usedSecretText=true
+    row.lastText=nil
+   end
+  end
  end
- if module=='bleed' then
-  local mode=c.bleedTextMode or 'time'
-  if mode=='name' then txt=key=='rupture' and 'Rupture' or 'Garrote'
-  elseif mode=='none' then txt='' end
+ if not usedSecretText then
+  local txt=''
+  if c.text~='none' then
+   if not active then txt=module=='bleed' and 'UNKNOWN' or '--'
+   elseif durationObj then txt=''
+   elseif c.text=='elapsed' then txt=formatTime(total-remain)
+   elseif c.text=='both' then txt=formatTime(remain)..' / '..formatTime(total)
+   else txt=(isEstimate and '~' or '')..formatTime(remain) end
+  end
+  if module=='bleed' then
+   local mode=c.bleedTextMode or 'time'
+   if mode=='name' then txt=key=='rupture' and 'Rupture' or 'Garrote'
+   elseif mode=='none' then txt='' end
+  end
+  if txt~=row.lastText then
+   if PIX and PIX.TimerLabel then PIX.TimerLabel(row.remaining,txt) else row.remaining:SetText(txt) end
+   row.lastText=txt
+  end
+  if showRemaining then
+   row.remaining:Show()
+   if row.remaining.rmsTimerCells and txt~='' then row.remaining.rmsTimerCells:Show() end
+  else
+   if PIX and PIX.HideTimerLabel then PIX.HideTimerLabel(row.remaining) else row.remaining:Hide() end
+  end
  end
- if txt~=row.lastText then
-  if PIX and PIX.TimerLabel then PIX.TimerLabel(row.remaining,txt) else row.remaining:SetText(txt) end
-  row.lastText=txt
- end
- row.remaining:SetShown(c.style~='C' and (module=='bleed' and (c.bleedTextMode or 'time')~='none' or module~='bleed' and c.text~='none') and c.width>=75)
  -- Bleed text is exclusive: Time / Name / None uses only row.remaining.
  row.label:SetShown(module~='bleed' and c.style~='C' and c.labels and (c.style=='B' or c.width>=125))
  row.low:SetShown(warning and true or false)
@@ -625,7 +659,12 @@ local function refreshAuras(isInit)
  lastPlayerIDsReadable=playerIDsReadable
  lastPlayerAuraCount=playerCount
  for k,fb in pairs(castFallbacks) do
-  if fb.targetEpoch~=targetEpoch or fb.expires<=now or found[k] then
+  local expired=fb.expires and fb.expires<=now
+  if fb.durationObj and fb.durationObj.HasExpired then
+   local okExp,isExp=pcall(fb.durationObj.HasExpired,fb.durationObj)
+   if okExp and accessible(isExp) and isExp==true then expired=true end
+  end
+  if fb.targetEpoch~=targetEpoch or expired or found[k] then
    castFallbacks[k]=nil
   elseif playerIDsReadable and playerCount==0 then
    castFallbacks[k]=nil
@@ -676,19 +715,27 @@ local function refreshAuras(isInit)
     end
     if confirmed then
      if matchedID then recentAddedAuraIDs[matchedID]=nil;recentUpdatedAuraIDs[matchedID]=nil end
-     local dur=pc.duration
-     local exp=pc.castAt+dur
-     local isEst=pc.isEstimate
      local durObj=matchedID and tryAuraDuration(matchedID) or nil
+     local dur,exp,isEst
      if durObj then
+      -- Use the real engine LuaDurationObject (accounts for all talents, CP,
+      -- and refreshes). Never fall back to hardcoded base durations when a
+      -- real aura duration object is available.
       local okRem,rem
       if durObj.GetRemainingDuration then okRem,rem=pcall(durObj.GetRemainingDuration,durObj) end
       local okTot,tot
       if durObj.GetTotalDuration then okTot,tot=pcall(durObj.GetTotalDuration,durObj) end
       if okRem and okTot and number(rem) and number(tot) and tot>0 then
        dur=tot;exp=now+rem;isEst=false
+      else
+       dur=nil;exp=nil;isEst=false
       end
+     else
+      dur=pc.duration
+      exp=pc.castAt+dur
+      isEst=true
      end
+     local prevEpoch=castFallbacks[k] and castFallbacks[k].refreshEpoch or 0
      castFallbacks[k]={
       targetEpoch=targetEpoch,
       duration=dur,
@@ -697,17 +744,20 @@ local function refreshAuras(isInit)
       isEstimate=isEst,
       auraInstanceID=matchedID,
       durationObj=durObj,
-      source=matchedID and 'cast+id' or 'cast',
+      refreshEpoch=prevEpoch+1,
+      source=durObj and 'aura-durObj' or (matchedID and 'cast+id' or 'cast'),
      }
      pendingCasts[k]=nil
-     log('confirmed bleed '..k..' id='..tostring(matchedID)..' dur='..tostring(dur))
+     log('confirmed bleed '..k..' id='..tostring(matchedID)..' durObj='..tostring(durObj~=nil)..' dur='..tostring(dur))
     end
    end
   end
  end
  for k,fb in pairs(castFallbacks) do
-  if not found[k] and fb.targetEpoch==targetEpoch and fb.expires>now then
-   found[k]=fb
+  if not found[k] and fb.targetEpoch==targetEpoch then
+   if fb.durationObj or (fb.expires and fb.expires>now) then
+    found[k]=fb
+   end
   end
  end
  if restricted then
@@ -715,7 +765,7 @@ local function refreshAuras(isInit)
   for k,old in pairs(auras) do
    if old.targetEpoch==targetEpoch and not found[k] then
     local droppedByID=old.auraInstanceID and playerIDsReadable and not playerIDs[old.auraInstanceID]
-    local droppedByEmpty=(old.source=='cast' or old.source=='cast+id') and playerIDsReadable and playerCount==0
+    local droppedByEmpty=(old.source=='cast' or old.source=='cast+id' or old.source=='aura-durObj') and playerIDsReadable and playerCount==0
     if not droppedByID and not droppedByEmpty then
      if (old.expires and number(old.expires) and old.expires>now) or old.durationObj then
       found[k]=old
@@ -831,10 +881,39 @@ function T.Initialize(db)
     local now=GetTime()
     lastTargetAuraEventAt=now
     if updateInfo~=nil and accessible(updateInfo) and (not canaccesstable or canaccesstable(updateInfo)) and type(updateInfo)=='table' then
+     local added=updateInfo.addedAuras
+     if added~=nil and accessible(added) and (not canaccesstable or canaccesstable(added)) and type(added)=='table' then
+      for _,aura in ipairs(added) do
+       if type(aura)=='table' and accessible(aura) and (not canaccesstable or canaccesstable(aura)) and accessible(aura.auraInstanceID) then
+        recentAddedAuraIDs[aura.auraInstanceID]=now
+       end
+      end
+     end
      local upd=updateInfo.updatedAuraInstanceIDs
      if upd~=nil and accessible(upd) and (not canaccesstable or canaccesstable(upd)) and type(upd)=='table' then
       for _,id in ipairs(upd) do
-       if accessible(id) then recentUpdatedAuraIDs[id]=now end
+       if accessible(id) then
+        recentUpdatedAuraIDs[id]=now
+        -- Re-fetch the live LuaDurationObject when an active bleed aura is refreshed or extended by talents/abilities.
+        for k,fb in pairs(castFallbacks) do
+         if fb.auraInstanceID==id and fb.targetEpoch==targetEpoch then
+          local freshDur=tryAuraDuration(id)
+          if freshDur then
+           fb.durationObj=freshDur
+           fb.refreshEpoch=(fb.refreshEpoch or 0)+1
+           local okRem,rem
+           if freshDur.GetRemainingDuration then okRem,rem=pcall(freshDur.GetRemainingDuration,freshDur) end
+           local okTot,tot
+           if freshDur.GetTotalDuration then okTot,tot=pcall(freshDur.GetTotalDuration,freshDur) end
+           if okRem and okTot and number(rem) and number(tot) and tot>0 then
+            fb.duration=tot;fb.expires=now+rem;fb.isEstimate=false
+           else
+            fb.duration=nil;fb.expires=nil;fb.isEstimate=false
+           end
+          end
+         end
+        end
+       end
       end
      end
      local rem=updateInfo.removedAuraInstanceIDs
